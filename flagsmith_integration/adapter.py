@@ -1,13 +1,15 @@
 """preStop policy adapter over the pinned flagsmith==6.7.0 Python SDK.
 
 Build one adapter at pod start (it loads and then refreshes the environment
-document in the background); call ``evaluate`` from the preStop hook. It never
-raises and never makes a network call on the preStop path: without usable local
-data it returns the ``prestop_sleep`` control with defaults and a reason.
+document in the background); call ``evaluate`` from the preStop hook. ``evaluate``
+never raises and never makes a network call: without usable local data it returns
+the ``prestop_sleep`` control with defaults and a reason. Every decision is logged.
+Call ``close`` (bounded) before the process exits to send queued exposures.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import asdict, dataclass
@@ -17,8 +19,9 @@ from typing import Any, Mapping
 
 from flagsmith import Flagsmith
 from flagsmith.analytics import EventProcessorConfig
-from flagsmith.exceptions import FlagsmithClientError
-from flagsmith.models import DefaultFlag, Flag, Flags
+from flagsmith.exceptions import FlagsmithClientError, FlagsmithFeatureDoesNotExistError
+from flagsmith.mappers import map_environment_document_to_environment_updated_at
+from flagsmith.models import Flag, Flags
 from flagsmith.offline_handlers import LocalFileHandler
 
 from flagsmith_integration.policy import (
@@ -39,7 +42,9 @@ logger = logging.getLogger(__name__)
 
 ENVIRONMENT_REFRESH_SECONDS = 10
 EVENT_FLUSH_INTERVAL_SECONDS = 10.0
+EVENTS_CLOSE_TIMEOUT_SECONDS = 2.0  # plan: remote calls on the shutdown path are bounded to 2 s
 TRAIT_TYPES = (str, int, float, bool)
+LOG_PREFIX = "policy_decision "
 
 
 @dataclass(frozen=True)
@@ -52,7 +57,7 @@ class PolicyDecision:
     environment_revision: str | None
     variant: str | None
     experiment_id: int | None
-    exposure: str  # see README "Exposure status"
+    exposure: str  # see README "Decision fields"
     fallback_reason: str | None
     warnings: tuple[str, ...]
     evaluated_at: str
@@ -82,15 +87,24 @@ def _fallback(identity: object, reason: str) -> PolicyDecision:
     )
 
 
-def _reading(flag: Flag | DefaultFlag) -> FlagReading:
-    if not isinstance(flag, Flag):
+def _get_flag(flags: Flags, name: str) -> Flag | None:
+    """SDK 6.7.0 raises for an absent feature when no default_flag_handler is set."""
+    try:
+        flag = flags.get_flag(name)
+    except FlagsmithFeatureDoesNotExistError:
+        return None
+    return flag if isinstance(flag, Flag) else None
+
+
+def _reading(flag: Flag | None) -> FlagReading:
+    if flag is None:
         return FlagReading(found=False)
     return FlagReading(found=True, enabled=flag.enabled, value=flag.value)
 
 
-def _exposure_status(flag: Flag | DefaultFlag, events_enabled: bool) -> str:
-    """Mirror the conditions under which SDK 6.7.0 get_experiment_flag queues an exposure."""
-    if not isinstance(flag, Flag):
+def _exposure_status(flag: Flag | None, *, events_enabled: bool, mode_applied: bool) -> str:
+    """SDK 6.7.0 get_experiment_flag's exposure conditions, plus: only the applied arm counts."""
+    if flag is None:
         return "flag_missing"
     if not flag.enabled:
         return "flag_disabled"
@@ -98,6 +112,8 @@ def _exposure_status(flag: Flag | DefaultFlag, events_enabled: bool) -> str:
         return "not_in_experiment"
     if flag.variant is None:
         return "no_variant"
+    if not mode_applied:
+        return "skipped_fallback"
     return "queued" if events_enabled else "not_tracked_offline"
 
 
@@ -109,6 +125,19 @@ def _input_error(identity: object, traits: object) -> str | None:
     ):
         return "invalid_traits"
     return None
+
+
+def _document_revision(document: Mapping[str, Any]) -> str | None:
+    try:
+        return map_environment_document_to_environment_updated_at(dict(document)).isoformat()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _log_decision(decision: PolicyDecision) -> PolicyDecision:
+    level = logging.WARNING if decision.source == "fallback" else logging.INFO
+    logger.log(level, "%s%s", LOG_PREFIX, json.dumps(decision.to_dict(), sort_keys=True))
+    return decision
 
 
 class PolicyAdapter:
@@ -136,11 +165,9 @@ class PolicyAdapter:
         refresh_seconds: float = ENVIRONMENT_REFRESH_SECONDS,
     ) -> PolicyAdapter:
         """Local evaluation with events on. Blocks once at startup for the first document fetch."""
-        config = EventProcessorConfig(flush_interval_seconds=EVENT_FLUSH_INTERVAL_SECONDS)
-        if events_api_url:
-            config = EventProcessorConfig(
-                events_api_url=events_api_url, flush_interval_seconds=EVENT_FLUSH_INTERVAL_SECONDS
-            )
+        if api_url and not events_api_url:
+            logger.warning("api_url is overridden but events_api_url is not: exposure events go to Flagsmith cloud")
+        url_option = {"events_api_url": events_api_url} if events_api_url else {}
         try:
             client = Flagsmith(
                 environment_key=environment_key,
@@ -148,12 +175,26 @@ class PolicyAdapter:
                 enable_local_evaluation=True,
                 environment_refresh_interval_seconds=refresh_seconds,
                 enable_events=True,
-                event_processor_config=config,
+                event_processor_config=EventProcessorConfig(
+                    flush_interval_seconds=EVENT_FLUSH_INTERVAL_SECONDS, **url_option
+                ),
             )
-        except Exception as error:  # e.g. ValueError for a non-"ser." key
+        except Exception as error:  # e.g. ValueError for a non-"ser." key; never log the key
             logger.error("Flagsmith local evaluation init failed: %s", type(error).__name__)
             return cls(None, source="local", unavailable_reason=f"local_init_error:{type(error).__name__}")
         return cls(client, source="local")
+
+    @classmethod
+    def offline(cls, environment_file: str | os.PathLike[str]) -> PolicyAdapter:
+        """Evaluate from an exported environment document; no key, no network, no events."""
+        try:
+            handler = LocalFileHandler(str(environment_file))
+            client = Flagsmith(offline_mode=True, offline_handler=handler)
+        except Exception as error:  # missing file, bad JSON or schema
+            logger.error("Offline environment file unusable: %s: %s", environment_file, type(error).__name__)
+            return cls(None, source="offline", unavailable_reason=f"offline_file_unavailable:{type(error).__name__}")
+        revision = _document_revision(handler.get_environment())
+        return cls(client, source="offline", offline_revision=revision)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> PolicyAdapter:
@@ -167,18 +208,6 @@ class PolicyAdapter:
                 events_api_url=environ.get("FLAGSMITH_EVENTS_API_URL"),
             )
         return cls(None, source="fallback", unavailable_reason="no_flagsmith_configuration")
-
-    @classmethod
-    def offline(cls, environment_file: str | os.PathLike[str]) -> PolicyAdapter:
-        """Evaluate from an exported environment document; no key, no network, no events."""
-        try:
-            handler = LocalFileHandler(str(environment_file))
-            client = Flagsmith(offline_mode=True, offline_handler=handler)
-        except Exception as error:  # missing file, bad JSON or schema
-            logger.error("Offline environment file unusable: %s: %s", environment_file, error)
-            return cls(None, source="offline", unavailable_reason=f"offline_file_unavailable:{type(error).__name__}")
-        revision = handler.get_environment().get("updated_at")
-        return cls(client, source="offline", offline_revision=revision)
 
     def _revision(self) -> str | None:
         if self._source == "offline":
@@ -195,6 +224,9 @@ class PolicyAdapter:
         return True
 
     def evaluate(self, identity: str, traits: Mapping[str, Any]) -> PolicyDecision:
+        return _log_decision(self._evaluate(identity, traits))
+
+    def _evaluate(self, identity: str, traits: Mapping[str, Any]) -> PolicyDecision:
         if error := _input_error(identity, traits):
             return _fallback(identity, error)
         if self._client is None:
@@ -210,22 +242,28 @@ class PolicyAdapter:
 
     def _decide(self, identity: str, traits: dict[str, Any]) -> PolicyDecision:
         revision = self._revision()
-        flags: Flags = self._client.get_identity_flags(identity, traits)
-        mode_flag = flags.get_flag(SHUTDOWN_MODE_FLAG)
-        if self._events_enabled:
-            # Same identity/traits; queues the $flag_exposure event when enrolled.
-            mode_flag = self._client.get_experiment_flag(SHUTDOWN_MODE_FLAG, identity, traits)
+        flags = self._client.get_identity_flags(identity, traits)  # one evaluation for all flags
+        mode_flag = _get_flag(flags, SHUTDOWN_MODE_FLAG)
         mode, fallback_reason = resolve_mode(_reading(mode_flag))
         sleep, sleep_warning = resolve_seconds(
-            _reading(flags.get_flag(SLEEP_SECONDS_FLAG)),
+            _reading(_get_flag(flags, SLEEP_SECONDS_FLAG)),
             name="sleep", default=DEFAULT_SLEEP_SECONDS, maximum=MAX_SLEEP_SECONDS,
         )
         drain, drain_warning = resolve_seconds(
-            _reading(flags.get_flag(DRAIN_SECONDS_FLAG)),
+            _reading(_get_flag(flags, DRAIN_SECONDS_FLAG)),
             name="drain", default=DEFAULT_DRAIN_SECONDS, maximum=MAX_DRAIN_SECONDS,
         )
-        is_flag = isinstance(mode_flag, Flag)
-        warnings = tuple(w for w in (sleep_warning, drain_warning) if w)
+        exposure = _exposure_status(
+            mode_flag, events_enabled=self._events_enabled, mode_applied=fallback_reason is None
+        )
+        if exposure == "queued":
+            self._client.track_exposure_event(
+                feature_name=SHUTDOWN_MODE_FLAG,
+                identifier=identity,
+                value=mode_flag.variant,
+                traits=traits,
+                metadata={"experiment_id": mode_flag.experiment.id},
+            )
         return PolicyDecision(
             identity=identity,
             mode=mode,
@@ -233,19 +271,16 @@ class PolicyAdapter:
             drain_seconds=drain,
             source="fallback" if fallback_reason else self._source,
             environment_revision=revision,
-            variant=mode_flag.variant if is_flag else None,
-            experiment_id=mode_flag.experiment.id if is_flag and mode_flag.experiment else None,
-            exposure=_exposure_status(mode_flag, self._events_enabled),
+            variant=mode_flag.variant if mode_flag else None,
+            experiment_id=mode_flag.experiment.id if mode_flag and mode_flag.experiment else None,
+            exposure=exposure,
             fallback_reason=fallback_reason,
-            warnings=warnings,
+            warnings=tuple(w for w in (sleep_warning, drain_warning) if w),
             evaluated_at=_now(),
         )
 
-    def flush_events(self) -> None:
-        """Send queued exposures now; blocks until delivered, dropped or kept. Call before exit."""
-        if self._client is not None and self._events_enabled:
-            self._client.flush_events()
-
-    def close(self) -> None:
+    def close(self, timeout_seconds: float = EVENTS_CLOSE_TIMEOUT_SECONDS) -> None:
+        """Stop refreshing and send queued exposures, waiting at most ``timeout_seconds``.
+        Exposures not sent in time are lost (C05 reconciles). Blocking: call off the event loop."""
         if self._client is not None:
-            self._client.close()
+            self._client.close(timeout_seconds)

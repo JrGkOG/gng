@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -28,6 +29,7 @@ class Recorded:
 class FakeFlagsmith:
     document: dict[str, Any]
     document_status: int = 200
+    events_delay_seconds: float = 0.0
     requests: list[Recorded] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -60,6 +62,8 @@ class FakeFlagsmith:
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", 0))
                 self._record(json.loads(self.rfile.read(length) or b"null"))
+                if self.path == EVENTS_PATH and fake.events_delay_seconds:
+                    time.sleep(fake.events_delay_seconds)  # simulate a hung events API
                 self._reply(202 if self.path == EVENTS_PATH else 404, {})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

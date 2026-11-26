@@ -3,13 +3,14 @@ SDK, talking to a localhost fake of the Flagsmith API (no cloud key, no network)
 
 import copy
 import json
+import logging
 import time
 from pathlib import Path
 
 import pytest
+from flagsmith_fake_api import ENV_DOCUMENT_PATH, FakeFlagsmith
 
 from flagsmith_integration.adapter import PolicyAdapter
-from flagsmith_fake_api import ENV_DOCUMENT_PATH, FakeFlagsmith
 
 FIXTURE = Path(__file__).parents[2] / "flagsmith_integration/fixtures/environment.lab-short.synthetic.json"
 DOCUMENT = json.loads(FIXTURE.read_text())
@@ -32,6 +33,10 @@ def exposures(fake: FakeFlagsmith) -> list[dict]:
     return [e for e in fake.events() if e["event"] == "$flag_exposure"]
 
 
+def mode_state(document: dict) -> dict:
+    return next(s for s in document["feature_states"] if s["feature"]["name"] == "shutdown_mode")
+
+
 def test_local_decision_uses_fetched_document_and_queues_exposure(fake):
     adapter = local_adapter(fake)
     try:
@@ -46,13 +51,10 @@ def test_local_decision_uses_fetched_document_and_queues_exposure(fake):
     assert decision.fallback_reason is None
 
 
-def test_flush_delivers_exposure_with_variant_and_experiment_id(fake):
+def test_close_delivers_exposure_with_variant_and_experiment_id(fake):
     adapter = local_adapter(fake)
-    try:
-        decision = adapter.evaluate("lab-short-0001", TRAITS)
-        adapter.flush_events()
-    finally:
-        adapter.close()
+    decision = adapter.evaluate("lab-short-0001", TRAITS)
+    adapter.close()
 
     [event] = exposures(fake)
     assert event["feature_name"] == "shutdown_mode"
@@ -62,20 +64,28 @@ def test_flush_delivers_exposure_with_variant_and_experiment_id(fake):
     assert event["metadata"] == {"experiment_id": 9001, "sdk_version": "6.7.0"}
 
 
-def test_sdk_dedupes_exposures_only_within_one_flush(fake):
+def test_no_exposure_when_variant_value_is_not_a_known_mode(fake):
+    for option in mode_state(fake.document)["multivariate_feature_state_values"]:
+        option["multivariate_feature_option"]["value"] = option["multivariate_feature_option"]["value"].upper()
     adapter = local_adapter(fake)
-    try:
-        for _ in range(5):
-            adapter.evaluate("lab-short-0007", TRAITS)
-        adapter.flush_events()
-        adapter.evaluate("lab-short-0007", TRAITS)
-        adapter.flush_events()
-    finally:
-        adapter.close()
+    decisions = [adapter.evaluate(f"lab-short-{i:04d}", TRAITS) for i in range(1, 13)]
+    adapter.close()
 
-    # 5 evaluations in one interval -> 1 event; the next interval sends again, so
-    # unique-identity counting must happen server side (C04).
-    assert len(exposures(fake)) == 2
+    rejected = [d for d in decisions if d.fallback_reason == "shutdown_mode_unknown_value"]
+    assert rejected, "fixture should put some identities in an upper-cased variant"
+    assert {(d.mode, d.exposure) for d in rejected} == {("prestop_sleep", "skipped_fallback")}
+    exposed = {e["identifier"] for e in exposures(fake)}
+    assert exposed.isdisjoint(d.identity for d in rejected)
+    assert exposed == {d.identity for d in decisions if d.exposure == "queued"}
+
+
+def test_close_is_bounded_when_events_api_hangs(fake):
+    fake.events_delay_seconds = 8
+    adapter = local_adapter(fake)
+    adapter.evaluate("lab-short-0001", TRAITS)
+    started = time.monotonic()
+    adapter.close(timeout_seconds=1.0)
+    assert time.monotonic() - started < 2.0
 
 
 def test_missing_document_falls_back_without_remote_identity_call(fake):
@@ -101,6 +111,29 @@ def test_client_side_key_cannot_do_local_evaluation(fake):
     assert decision.fallback_reason == "local_init_error:ValueError"
 
 
+def test_every_decision_is_logged_with_fallbacks_as_warnings(fake, caplog):
+    adapter = local_adapter(fake)
+    try:
+        with caplog.at_level(logging.INFO, logger="flagsmith_integration.adapter"):
+            adapter.evaluate("lab-short-0001", TRAITS)
+            adapter.evaluate("", TRAITS)
+    finally:
+        adapter.close()
+
+    records = [r for r in caplog.records if r.getMessage().startswith("policy_decision ")]
+    assert [r.levelno for r in records] == [logging.INFO, logging.WARNING]
+    first = json.loads(records[0].getMessage().removeprefix("policy_decision "))
+    assert first["identity"] == "lab-short-0001" and first["source"] == "local"
+    assert TEST_KEY not in caplog.text
+
+
+def test_api_url_without_events_url_warns_about_cloud_events(fake, caplog):
+    with caplog.at_level(logging.WARNING, logger="flagsmith_integration.adapter"):
+        adapter = PolicyAdapter.local(TEST_KEY, api_url=fake.api_url)
+    adapter.close(timeout_seconds=0.1)
+    assert "events_api_url" in caplog.text
+
+
 @pytest.mark.slow
 def test_refresh_picks_up_flag_change_within_about_10_seconds(fake):
     adapter = local_adapter(fake)
@@ -114,10 +147,10 @@ def test_refresh_picks_up_flag_change_within_about_10_seconds(fake):
         assert fake.paths("GET").count(ENV_DOCUMENT_PATH) == 2
         changed = copy.deepcopy(DOCUMENT)
         changed["updated_at"] = "2026-11-26T01:00:00+00:00"
-        mode_state = next(s for s in changed["feature_states"] if s["feature"]["name"] == "shutdown_mode")
-        mode_state["multivariate_feature_state_values"] = []
-        mode_state["feature_state_value"] = "drain_then_exit"
-        mode_state.pop("metadata")
+        state = mode_state(changed)
+        state["multivariate_feature_state_values"] = []
+        state["feature_state_value"] = "drain_then_exit"
+        state.pop("metadata")
         fake.document = changed
         started = time.monotonic()
         while time.monotonic() - started < 14:

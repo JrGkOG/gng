@@ -18,12 +18,25 @@ from flagsmith_integration.adapter import PolicyAdapter
 
 adapter = PolicyAdapter.from_env()          # once, at pod start (fetches the document, then refreshes every 10 s)
 
-# in the HTTP preStop handler:
+# in the HTTP preStop handler (evaluate is local-only and fast; it logs the decision itself):
 decision = adapter.evaluate("svc-short_api", {"workload_profile": "short_api"})
-log(decision.to_dict())                     # identity, mode, values, source, revision, exposure
-adapter.flush_events()                      # send the exposure before the pod exits
 # SIGTERM handler consumes decision.mode / sleep_seconds / drain_seconds
+
+# last step before exit, after the drain timers are already running:
+await loop.run_in_executor(None, adapter.close)   # bounded: waits at most 2 s for queued exposures
 ```
+
+`close(timeout_seconds=2.0)` is the only network call on the shutdown path. It is blocking (run it
+off the aiohttp event loop) and bounded. Exposures not sent in time are lost and are logged by
+the SDK. C05 owns reconciliation. Budget: sleep ≤ 15 s + drain ≤ 25 s + close ≤ 2 s fits the
+50 s grace period.
+
+Startup: `PolicyAdapter.local` blocks for the first document fetch with the SDK defaults (10 s
+request timeout, 3 retries). If the API hangs this can take about 40 s, and A's readiness
+should allow for it. If the fetch fails, `evaluate` falls back until a later 10 s refresh succeeds.
+
+Every `evaluate` call logs one `policy_decision {json}` line: INFO for flag decisions, WARNING for
+fallbacks. The key is never logged.
 
 `from_env` picks, in order:
 
@@ -36,6 +49,9 @@ adapter.flush_events()                      # send the exposure before the pod e
 `evaluate` never raises and never calls the network. With no usable local document it returns
 the control fallback instead of letting the SDK silently call the remote API (10 s timeout).
 
+If you override `FLAGSMITH_API_URL` (self-hosted or a fake), set `FLAGSMITH_EVENTS_API_URL` too.
+Otherwise exposures go to Flagsmith cloud with that key (the adapter logs a warning).
+
 ## Decision fields
 
 | Field | Values |
@@ -43,11 +59,20 @@ the control fallback instead of letting the SDK silently call the remote API (10
 | `mode` | `none`, `prestop_sleep`, `sleep_then_drain`, `drain_then_exit` |
 | `sleep_seconds`, `drain_seconds` | floats, clamped to 0–15 and 0–25; defaults 12 and 25 |
 | `source` | `local`, `offline`, `fallback` |
-| `environment_revision` | environment document `updated_at` (ISO 8601) or null |
+| `environment_revision` | environment document `updated_at`, normalised to UTC ISO 8601 (`+00:00`), or null |
 | `variant`, `experiment_id` | SDK variant key (`control` for the control arm) and experiment id, or null |
-| `exposure` | `queued` (buffered, **not** delivery proof), `not_tracked_offline`, `not_in_experiment`, `flag_disabled`, `flag_missing`, `no_variant`, `not_evaluated` |
+| `exposure` | `queued` (buffered, **not** delivery proof), `not_tracked_offline`, `not_in_experiment`, `flag_disabled`, `flag_missing`, `no_variant`, `skipped_fallback` (enrolled, but the served value was unusable so control was applied and **no** exposure was sent), `not_evaluated` |
 | `fallback_reason` | null, or e.g. `invalid_identity`, `invalid_traits`, `local_environment_unavailable`, `local_init_error:<Err>`, `offline_file_unavailable:<Err>`, `shutdown_mode_missing/disabled/unknown_value`, `evaluation_error:<Err>`, `no_flagsmith_configuration` |
 | `warnings` | e.g. `sleep_clamped`, `drain_disabled`, `sleep_invalid`, `sleep_missing` |
+
+An exposure is queued only for the arm that is actually applied. With `source="fallback"` from
+a bad `shutdown_mode` value, the timing fields still come from valid timing flags; only
+evaluation-wide fallbacks (bad input, no data, init error) use the 12 s / 25 s defaults. A
+missing timing flag keeps the assigned mode and uses the default for that timing, with a
+`*_missing` warning.
+
+`none` is accepted from any environment (the plan says demo only). Keep it out of lab
+environments in Flagsmith (C03).
 
 Flags read (C03, proposed): `shutdown_mode` (multivariate, control value `prestop_sleep`),
 `shutdown_sleep_seconds`, `shutdown_drain_seconds`.
@@ -72,8 +97,12 @@ against Flagsmith cloud.**
   After that it refreshes every 10 s, and a flag change was observed in about 10.3 s.
 - If a fetch fails, the SDK logs it and keeps no document. Without the adapter's guard,
   identity calls would go remote.
+- `Flags.get_flag` raises `FlagsmithFeatureDoesNotExistError` for an absent feature when no
+  `default_flag_handler` is set. The adapter maps that to "missing".
 - `get_experiment_flag` queues `$flag_exposure` with `value=<variant key>`,
-  `metadata={experiment_id, sdk_version}` and traits. It skips the exposure when the flag is
+  `metadata={experiment_id, sdk_version}` and traits. The adapter sends that same payload
+  itself through `track_exposure_event`, after validating the mode, so a value it rejects
+  is never counted. It skips the exposure when the flag is
   missing or disabled, the identity is not in the experiment, or the flag has no variant.
 - Exposure de-duplication happens client-side only within one flush (10 s). The next interval
   sends the exposure again, so unique-identity counting must happen server-side (C04).
@@ -84,7 +113,8 @@ against Flagsmith cloud.**
   (duplicates are ours to handle, C05). The `$` prefix is reserved. Batches POST to
   `<events_url>/v1/events` with `X-Environment-Key`. Events need `enable_events=True`.
 - The event buffer drops the oldest events when full and drops batches the API rejects. A 500
-  on the final attempt drops the batch. `flush_events()` blocks until each batch is delivered,
-  dropped or kept. So `queued` means buffered, not delivered (C05 owns reconciliation).
+  on the final attempt drops the batch. `flush()` waits with no timeout (up to ~12 s with
+  retries). `close(timeout)` joins the worker with a timeout, which is why the adapter only
+  exposes `close`. So `queued` means buffered, not delivered (C05 owns reconciliation).
 - `_environment_updated_at` (the revision) is a private SDK attribute. Re-check it on any SDK
   upgrade.

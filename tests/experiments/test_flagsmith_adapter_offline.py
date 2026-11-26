@@ -105,3 +105,44 @@ def test_out_of_range_timings_are_clamped_and_reported(tmp_path):
     assert decision.source == "offline"
     assert (decision.sleep_seconds, decision.drain_seconds) == (15.0, 25.0)
     assert decision.warnings == ("sleep_clamped", "drain_disabled")
+
+
+def write_document(tmp_path, mutate) -> Path:
+    document = json.loads(FIXTURE.read_text())
+    mutate(document)
+    path = tmp_path / "env.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def drop_feature(name):
+    def mutate(document):
+        document["feature_states"] = [s for s in document["feature_states"] if s["feature"]["name"] != name]
+    return mutate
+
+
+@pytest.mark.parametrize(
+    ("feature", "warning"),
+    [("shutdown_sleep_seconds", "sleep_missing"), ("shutdown_drain_seconds", "drain_missing")],
+)
+def test_missing_timing_flag_keeps_the_assigned_mode(tmp_path, feature, warning):
+    decision = PolicyAdapter.offline(write_document(tmp_path, drop_feature(feature))).evaluate("lab-short-0001", TRAITS)
+
+    assert decision.source == "offline"
+    assert decision.mode == VARIANT_TO_MODE[decision.variant]
+    assert (decision.sleep_seconds, decision.drain_seconds) == (12.0, 25.0)
+    assert decision.warnings == (warning,)
+
+
+def test_missing_mode_flag_falls_back_with_reason(tmp_path):
+    decision = PolicyAdapter.offline(write_document(tmp_path, drop_feature("shutdown_mode"))).evaluate("lab-short-0001", TRAITS)
+
+    assert decision.source == "fallback"
+    assert decision.mode == "prestop_sleep"
+    assert decision.fallback_reason == "shutdown_mode_missing"
+    assert decision.exposure == "flag_missing"
+
+
+def test_revision_is_normalised_to_utc_isoformat(tmp_path):
+    path = write_document(tmp_path, lambda d: d.update(updated_at="2026-11-26T00:00:00Z"))
+    assert PolicyAdapter.offline(path).evaluate("lab-short-0001", TRAITS).environment_revision == "2026-11-26T00:00:00+00:00"

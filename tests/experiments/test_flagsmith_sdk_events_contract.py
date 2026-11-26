@@ -95,3 +95,14 @@ def test_in_experiment_is_copied_from_document_not_computed_per_identity(client)
     # real exported document).
     flags = [client.get_identity_flags(f"anyone-{i}").get_flag("shutdown_mode") for i in range(20)]
     assert {f.experiment.in_experiment for f in flags} == {True}
+
+
+def test_exposures_are_deduplicated_only_within_one_flush(client, fake):
+    for _ in range(5):
+        client.get_experiment_flag("shutdown_mode", "lab-short-0007")
+    client.flush_events()
+    client.get_experiment_flag("shutdown_mode", "lab-short-0007")
+    client.flush_events()
+    # 5 evaluations in one interval -> 1 event; the next interval sends again, so
+    # unique-identity counting must happen server side (C04).
+    assert len([e for e in fake.events() if e["event"] == "$flag_exposure"]) == 2
