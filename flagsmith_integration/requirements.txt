@@ -1,0 +1,16 @@
+# Exact pins for the C policy adapter (Python 3.12). Verified 2026-11-26.
+# flagsmith 6.7.0 and 6.6.0 ship byte-identical package code; 6.7.0 chosen (>=6.3.0 per plan).
+flagsmith==6.7.0
+flagsmith-flag-engine==11.1.2
+requests==2.34.2
+requests-futures==1.1.0
+sseclient-py==1.9.0
+semver==3.1.2
+jsonpath-rfc9535==0.2.0
+iregexp-check==0.1.4
+regex==2026.11.25
+typing_extensions==4.16.0
+urllib3==2.8.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.20
