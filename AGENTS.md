@@ -40,7 +40,7 @@ Source of truth: `team.json`. Karthik (@JrGkOG) is the team lead; only he reassi
 | A | Praneeth (@PraneethUday) | `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/` |
 | B | Karthik (@JrGkOG) | `runner/`, `tests/runner/` |
 | C | Deepak (@deeepak-17) | `flagsmith_integration/`, `experiments/`, `export/`, `scripts/`, `tests/experiments/`, `.github/workflows/` |
-| D | Jayaram (@JSSriJayaram) | `api/`, `web/`, `contracts/`, `docs/`, `tools/`, `tests/api/`, `tests/web/` |
+| D | Jayaram (@JSSriJayaram) | `api/`, `web/`, `contracts/`, `docs/`, `tools/`, `doom/` (shared CLI dispatcher and `doom inspect`), `tests/api/`, `tests/web/`, `tests/cli/` |
 
 ## Project foundation
 
