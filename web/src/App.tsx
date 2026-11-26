@@ -49,20 +49,26 @@ function Cursor() {
 function useScrollFx() {
   useEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let last = scrollY, speed = 0, raf = 0;
     const root = document.documentElement.style;
-    const loop = () => {
+    let last = scrollY, queued = false, rate = 1, settle = 0;
+    const apply = () => {
+      queued = false;
       const max = Math.max(1, document.documentElement.scrollHeight - innerHeight);
-      const dy = scrollY - last; last = scrollY;
-      speed += (Math.min(40, Math.abs(dy)) - speed) * 0.1;
-      root.setProperty("--progress", String(scrollY / max));
-      root.setProperty("--hero", String(Math.min(1, scrollY / (innerHeight * 0.8))));
-      root.setProperty("--speed", String(1 + speed / 6));
-      document.querySelector<HTMLElement>(".marquee-track")?.getAnimations().forEach((a) => (a.playbackRate = 1 + speed / 6));
-      raf = requestAnimationFrame(loop);
+      const v = Math.min(40, Math.abs(scrollY - last)); last = scrollY;
+      root.setProperty("--progress", (scrollY / max).toFixed(3));
+      root.setProperty("--hero", Math.min(1, scrollY / (innerHeight * 0.8)).toFixed(3));
+      const next = 1 + v / 8;
+      if (Math.abs(next - rate) > 0.2) {
+        rate = next;
+        document.querySelector<HTMLElement>(".marquee-track")?.getAnimations().forEach((a) => (a.playbackRate = rate));
+      }
+      clearTimeout(settle);
+      settle = window.setTimeout(() => { rate = 1; document.querySelector<HTMLElement>(".marquee-track")?.getAnimations().forEach((a) => (a.playbackRate = 1)); }, 200);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const onScroll = () => { if (!queued) { queued = true; requestAnimationFrame(apply); } };
+    addEventListener("scroll", onScroll, { passive: true });
+    apply();
+    return () => { removeEventListener("scroll", onScroll); clearTimeout(settle); };
   }, []);
 }
 
@@ -88,14 +94,15 @@ function Sparks() {
     const emit = (x: number, y: number, n: number, force: number) => {
       for (let i = 0; i < n; i++) {
         const a = Math.random() * Math.PI * 2, v = Math.random() * force;
-        ps.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, hue: Math.random() < 0.75 ? "212,255,58" : "111,211,255" });
+        ps.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, hue: Math.random() < 0.6 ? "255,46,136" : "255,176,59" });
       }
     };
     const move = (e: PointerEvent) => {
       const d = Math.hypot(e.clientX - lx, e.clientY - ly); lx = e.clientX; ly = e.clientY;
-      if (d > 6) emit(e.clientX, e.clientY, Math.min(4, d / 10), 2.2);
+      if (d > 10 && ps.length < 80) emit(e.clientX, e.clientY, 2, 2.2);
+      if (!raf) raf = requestAnimationFrame(loop);
     };
-    const click = (e: PointerEvent) => emit(e.clientX, e.clientY, 36, 7);
+    const click = (e: PointerEvent) => { emit(e.clientX, e.clientY, 24, 7); if (!raf) raf = requestAnimationFrame(loop); };
     const loop = () => {
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       ctx.globalCompositeOperation = "lighter";
@@ -105,13 +112,11 @@ function Sparks() {
         p.vx += (Math.random() - 0.5) * 1.4; p.vy += (Math.random() - 0.5) * 1.4 + 0.05; // jittery, electric path
         p.x += p.vx; p.y += p.vy;
         ctx.strokeStyle = `rgba(${p.hue},${p.life})`; ctx.lineWidth = 1.5 * p.life;
-        ctx.shadowBlur = 12; ctx.shadowColor = `rgba(${p.hue},1)`;
         ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(p.x, p.y); ctx.stroke();
       }
-      raf = requestAnimationFrame(loop);
+      raf = ps.length ? requestAnimationFrame(loop) : 0;
     };
     size(); addEventListener("resize", size); addEventListener("pointermove", move); addEventListener("pointerdown", click);
-    raf = requestAnimationFrame(loop);
     return () => { cancelAnimationFrame(raf); removeEventListener("resize", size); removeEventListener("pointermove", move); removeEventListener("pointerdown", click); };
   }, []);
   return <canvas ref={ref} className="sparks" aria-hidden />;
@@ -124,7 +129,7 @@ function Arc() {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     let raf = 0, f = 0;
     const loop = () => {
-      if (f++ % 4 === 0 && ref.current) {
+      if (f++ % 6 === 0 && ref.current) {
         let d = "M0 50";
         for (let x = 4; x <= 100; x += 4) d += ` L${x} ${50 + (Math.random() - 0.5) * (x % 20 === 0 ? 70 : 36)}`;
         ref.current.setAttribute("d", d);
@@ -141,17 +146,6 @@ function Arc() {
   );
 }
 
-/** Shared SVG filter that makes outlines crackle like electricity. */
-const ElectricFilter = () => (
-  <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden>
-    <filter id="electric" x="-20%" y="-20%" width="140%" height="140%">
-      <feTurbulence type="turbulence" baseFrequency="0.03" numOctaves="2" seed="2" result="noise">
-        <animate attributeName="seed" values="1;2;3;4;5;6;7;8" dur="0.5s" repeatCount="indefinite" calcMode="discrete" />
-      </feTurbulence>
-      <feDisplacementMap in="SourceGraphic" in2="noise" scale="8" xChannelSelector="R" yChannelSelector="G" />
-    </filter>
-  </svg>
-);
 
 /** Soft light that follows the pointer. Pure decoration. */
 function CursorGlow() {
@@ -180,12 +174,31 @@ const MODE_HUE: Record<string, string> = {
 };
 const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 
+/** Original retro sunset: striped sun, sea lines, palm silhouettes. */
+const Sunset = () => (
+  <svg className="sunset" viewBox="0 0 1200 520" preserveAspectRatio="xMidYMax slice" aria-hidden>
+    <defs>
+      <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffe14d" /><stop offset=".55" stopColor="#ff8a3d" /><stop offset="1" stopColor="#ff2e88" /></linearGradient>
+      <mask id="stripes"><rect width="1200" height="520" fill="#fff" />{[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} y={300 + i * 22} width="1200" height={3 + i * 2} fill="#000" />)}</mask>
+    </defs>
+    <circle cx="820" cy="330" r="190" fill="url(#sun)" mask="url(#stripes)" />
+    <g className="sea">{[0, 1, 2, 3, 4, 5, 6].map((i) => <rect key={i} x={-50} y={432 + i * 13} width="1300" height="2" />)}</g>
+    <g className="palms" fill="#14051f">
+      <path d="M150 520 C160 420 170 330 200 250 L210 252 C185 330 178 420 172 520Z" />
+      <path d="M205 250 C160 210 110 215 60 245 C110 225 160 228 200 258Z M205 250 C230 195 280 180 330 190 C285 195 245 215 210 258Z M205 250 C170 180 140 160 100 160 C140 175 170 205 200 255Z M205 250 C260 230 310 250 340 290 C300 260 255 250 210 258Z M205 250 C200 200 215 170 240 145 C222 180 215 215 212 255Z" />
+      <path d="M1040 520 C1035 450 1030 390 1010 330 L1018 328 C1040 390 1046 450 1050 520Z" />
+      <path d="M1014 330 C980 300 945 300 910 320 C945 308 980 312 1010 336Z M1014 330 C1035 290 1075 282 1110 292 C1075 294 1045 308 1018 338Z M1014 330 C990 285 965 272 935 272 C965 284 990 304 1010 336Z M1014 330 C1055 318 1090 334 1110 362 C1080 342 1050 336 1018 338Z" />
+    </g>
+  </svg>
+);
+
 function Hero({ runs }: { runs: RunSummary[] }) {
   const total = runs.reduce((n, r) => n + r.requests_total, 0);
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <p className="kicker">Kubernetes shutdown lab · Flagsmith decides at preStop</p>
+      <Sunset />
+      <p className="kicker">Kubernetes shutdown lab · Flagsmith decides at preStop · live from kind</p>
       <h1>
         <span className="line"><span>Every rollout <em className="neon">drops</em> someone.</span></span>
         <span className="line"><span className="outline">Find who.</span></span>
@@ -239,6 +252,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   const ok = r.requests_total ? r.requests_completed / r.requests_total : 0;
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
+      <div className="mission mono">mission</div>
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
         {r.synthetic && <span className="tag">synthetic</span>}
@@ -328,7 +342,6 @@ export default function App() {
 
   return (
     <>
-      <ElectricFilter />
       <Sparks />
       <div className="progress" aria-hidden />
       <Cursor />
