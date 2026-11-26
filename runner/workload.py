@@ -48,13 +48,13 @@ def plan_workload(
         raise ValueError("rollout window must be ordered and start after traffic is offered")
 
     profile = TrafficProfile(profile)
-    random = Random(seed)
-    rollout_offset = random.randint(earliest, latest)
+    durations = Random(f"durations:{seed}")
+    rollout_offset = Random(f"rollout:{seed}").randint(earliest, latest)
     requests = tuple(
         PlannedRequest(
             request_id=f"request-{index + 1:04d}",
             offered_offset_ms=index * request_interval_ms,
-            duration_ms=sample_duration_ms(profile, random),
+            duration_ms=sample_duration_ms(profile, durations),
         )
         for index in range(request_count)
     )

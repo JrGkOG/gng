@@ -22,3 +22,10 @@ class WorkloadTests(unittest.TestCase):
                         {"rollout_window_ms": (200, 10)}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 plan_workload(TrafficProfile.SHORT_API, **(settings | invalid))
+
+    def test_narrowing_the_rollout_window_preserves_request_durations(self):
+        settings = dict(seed=42, request_count=4, request_interval_ms=100)
+        wide = plan_workload(TrafficProfile.SHORT_API, rollout_window_ms=(10, 300), **settings)
+        narrow = plan_workload(TrafficProfile.SHORT_API, rollout_window_ms=(140, 140), **settings)
+        self.assertEqual(wide.requests, narrow.requests)
+        self.assertEqual(narrow.rollout_offset_ms, 140)
