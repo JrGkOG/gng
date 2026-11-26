@@ -147,6 +147,10 @@ make check
 
 # 7. Create kind cluster + lane-1..4 + demo namespaces
 ./deploy/kind_setup.sh
+
+# 8. Gate 1 service-half rehearsal on kind (one mode per lane; run lanes in parallel)
+.venv/bin/python tests/service/rehearse_kind.py --mode none --namespace lane-1
+.venv/bin/python tests/service/rehearse_kind.py --mode sleep_then_drain --namespace lane-2
 ```
 
 ---
@@ -159,11 +163,27 @@ make check
 - Reducer candidates and exported recipe against B's real `load_recipe` (`gk/4-runner-evidence`): 16 of 16 load.
 - `deploy/kind_setup.sh` with stub `kind`/`kubectl`: the key never appears in any command's arguments.
 
+**Verified on local kind (26 Nov, `tests/service/rehearse_kind.py`, kind v0.33.0, node v1.31.2):**
+- `deploy/kind_setup.sh` and `deploy/build_image.sh` work end to end; the build context is 76 kB (the dockerignore keeps `.env`, `.venv` and `.git` out) and the image contains only `sample_service/` and `flagsmith_integration/`.
+- Real graceful rollouts with an in-cluster client going through the ClusterIP Service, old-pod evidence followed live, every client outcome reconciled with server evidence (0 mismatches in all runs). Workload: 80 short 300 ms requests every 250 ms plus 5 long requests (4/9/14/18/24 s); rollout patched 2 s after traffic starts.
+
+| Mode | Client failures | Long requests | Server | Rollout clock |
+|---|---|---|---|---|
+| `none` (3 runs) | 6, 10, 6 | all 5 killed | exits at SIGTERM | ~3.7–3.9 s |
+| `prestop_sleep` | 3 | 18 s and 24 s killed | 12.0 s sleep, then exit | 16.1 s |
+| `sleep_then_drain` | 0 | all complete | 12.0 s sleep, 8.3 s drain | 23.9 s |
+| `drain_then_exit` (3 runs) | 4, 4, 0 (connection refused) | all complete | 20.2 s drain | 23.8 s |
+
+- kind keeps routing new connections to a terminating pod for about 1 s. In that window `none` sends requests into a dead pod (they hang until the client timeout) and `drain_then_exit` refuses them; whether a request lands in the window varies run to run.
+- Four lanes ran in parallel without interfering (A11 isolation).
+- C's SDK adapter inside the container (PR #6 `a19e565`, offline environment document): identities `lab-short-0001/0003/0005` applied `drain_then_exit`, `sleep_then_drain` and `prestop_sleep` (variant key `control`), no fallbacks, and C's `policy_decision` lines appear in pod logs.
+- One rehearsal of this workload takes 24–30 s end to end (deploy to rollout done and client finished); B's real profiles will differ.
+
 **Not verified yet:**
-- Nothing has run on kind: no image build (Docker was not running), no real rollout, no Gate 1 timing or flag-flip proof on a cluster (A05, A10, A12).
-- The Docker build-context allowlist (`sample_service/Dockerfile.dockerignore`) has not been exercised by a real build.
+- The live flag flip changing the next rollout (needs the team Flagsmith account, C01/C03). Offline mode loads its document once at pod start, so it cannot show a flip reaching a running pod.
 - Exposure recording against Flagsmith cloud (C04, owned by C).
-- A11 all-member Docker/kind check.
+- A pooled keep-alive client on kind (pooled vs non-pooled is covered only in local tests), and B's real httpx traffic profiles.
+- A11 all-member Docker/kind check on the other three laptops.
 
 ## 6. Agent Board (`tools/board`) Usage
 
