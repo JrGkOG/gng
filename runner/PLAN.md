@@ -47,14 +47,15 @@ B10 and B11 moved to A in revision 2. B provides replay support but does not own
 
 ## Current verification
 
-Verified in runner tests or the local HTTP smoke (29 slices): 01–17, 19–26, 28–30 and 33. The Kubernetes and team adapter tests use supplied observations or doubles, so their results cannot serve as kind timings or experiment evidence.
+**28 slices meet their local checks:** 01–11, 13–17, 19–26, 28–30, and 33. Kubernetes unit tests use mocked observations. The HTTP workload and service completion evidence were verified against A's built image. These checks do not establish live experiment results.
 
-The remaining five acceptance checks:
+The earlier count of 29 included slice 12. Its ledger persistence and pod log capture are implemented, but endpoint observation is incomplete. The six remaining acceptance checks are:
 
-| Slice | Implemented | Evidence still required |
+| Slice | Status | Dependency and remaining work |
 |---|---|---|
-| 18 | The runner accepts identity and deployment adapters with no treatment in the lab deployment input. | Connect A's real sample deployment and C's verified identity assignment. |
-| 27 | Conversion gating and a same-identity delivery call are tested. | Connect C's native delivery and verify event disposition or retry in Flagsmith. |
-| 31 | Replay verdicts and the repair comparison rule are implemented. | Execute losing and chosen settings against A's image and retain the replay evidence. |
-| 32 | The throughput estimator is tested. | Measure one complete live rehearsal and a four-lane pilot. |
-| 34 | The runner executes an explicit, frozen-protocol batch through the lane scheduler. | Receive C's approved schedule and run the scored batch with the live adapters. |
+| 12 | Partial | B can finish this independently. Capture live EndpointSlice changes and persist them alongside pod events. |
+| 18 | Partial | A's HTTP/log contract is wired. C's published exposure-free lookup and stop gate are wired and tested against their interface. Run the combined A/C/B setup with the live lab environment. |
+| 27 | Partial | B gates conversions and calls an injected publisher. C05 must supply native delivery and reconciliation before B can verify delivery. |
+| 31 | Partial | Replay verdicts and the repair rule are tested. Prepare the replay path with A's image now. A defensible selected setting from C is required for the final losing-versus-selected evidence. |
+| 32 | Partial | B can proceed with A's published image and deployment. Measure one complete rehearsal and a four-lane pilot on the intended Service network path. |
+| 34 | Partial | Batch execution is implemented. Run it after C provides the frozen protocol and native delivery and the integrated A/B setup passes its pilot. |
