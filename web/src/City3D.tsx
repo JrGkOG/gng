@@ -43,7 +43,7 @@ function palm() {
 }
 
 /**
- * Kube City: requests (glowing dots) drive down the road into an OLD POD and a NEW POD.
+ * Grace City: requests (glowing dots) drive down the road into an OLD POD and a NEW POD.
  * The share of requests that turn red and fall equals the selected run's loss rate.
  * Palms line the road; a cursor spotlight lights up the road and nearby requests.
  */

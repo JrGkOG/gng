@@ -178,7 +178,7 @@ const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 const TIPS = [
   "TIP: drain_then_exit stops taking new requests before it finishes the old ones.",
   "TIP: the old pod picks its shutdown mode at preStop, straight from Flagsmith.",
-  "TIP: one replica, maxSurge 1, maxUnavailable 0. No shortcuts in Kube City.",
+  "TIP: one replica, maxSurge 1, maxUnavailable 0. No shortcuts in Grace City.",
   "TIP: a request that never answered counts as lost, not as a pass.",
 ];
 
@@ -197,7 +197,8 @@ function Intro() {
       <div className="intro-card">
         <span className="mono small">a kubernetes story</span>
         <b>DR<i>/</i>DOOM</b>
-        <span className="intro-sub">KUBE CITY</span>
+        <span className="intro-sub">GRACE CITY</span>
+        <span className="mono small intro-why">named after terminationGracePeriodSeconds · 50 s to say goodbye</span>
       </div>
       <div className="intro-bar"><i /></div>
       <p className="mono intro-tip">{tip}</p>
@@ -205,6 +206,15 @@ function Intro() {
     </div>
   );
 }
+
+/** Neon district sign shown above each section. */
+const District = ({ name, why }: { name: string; why: string }) => (
+  <div className="district" aria-label={`${name}: ${why}`}>
+    <span className="district-welcome mono">welcome to</span>
+    <b>{name}</b>
+    <span className="district-why mono">{why}</span>
+  </div>
+);
 
 /** 0–5 stars that light up as requests get lost. */
 function Wanted({ lost, total }: { lost: number; total: number }) {
@@ -253,7 +263,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   return (
     <header className="hero">
       <City3D pods={pods} lossRate={total ? lost / total : 0} />
-      <p className="kicker">kube city · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
+      <p className="kicker">grace city · 50 s grace period · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
       <h1>
         <span className="line"><span>No request</span></span>
         <span className="line"><span>gets <em className="neon">left behind.</em></span></span>
@@ -342,6 +352,7 @@ function Timeline({ run }: { run: RunRecord }) {
     <section className="panel reveal cinematic" key={run.run_id}>
       <div className="letterbox top" /><div className="letterbox bottom" />
       <Radar run={run} />
+      <District name="PRESTOP PIER" why="the last seconds of a pod, millisecond by millisecond" />
       <div className="panel-head">
         <h2><span className="num">02</span> Replay <em>what happened, in order</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
@@ -433,6 +444,7 @@ export default function App() {
         <Hero runs={list} pods={pods} />
 
         <section className="panel reveal">
+          <District name="SIGTERM STRIP" why="where every old pod gets told to leave" />
           <div className="panel-head"><h2><span className="num">01</span> Missions</h2><span className="mono small">each mission = one rollout under one shutdown strategy · pick one to replay it</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (
             <div className="cards">
@@ -444,6 +456,7 @@ export default function App() {
         {selected && (!run ? <p className="mono">loading…</p> : !run.ok ? <Err error={run.error} /> : <Timeline run={run.data} />)}
 
         <section className="panel reveal">
+          <District name="DRAIN HEIGHTS" why="where the strategy that kept every request lives" />
           <div className="panel-head">
             <h2><span className="num">03</span> Which shutdown wins?</h2>
             {results?.ok && <span className="tag">{results.data.source}{results.data.synthetic && results.data.source !== "synthetic" ? " · synthetic" : ""}</span>}
@@ -459,7 +472,7 @@ export default function App() {
           )}
         </section>
       </main>
-      <footer className="foot mono small">Dr Doom · Kube City · observed failure → bounded reproducer → tested settings → CI</footer>
+      <footer className="foot mono small">Dr Doom · Grace City · observed failure → bounded reproducer → tested settings → CI</footer>
     </>
   );
 }

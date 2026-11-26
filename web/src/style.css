@@ -336,3 +336,15 @@ h1 .line > span:hover, h2:hover, .stat:hover b, .lede:hover { text-shadow: 0 0 1
   color: #9dffb0; text-shadow: 2px 2px 0 #12041f, 0 0 14px rgba(157,255,176,.6); animation: respect 1.6s 1.2s cubic-bezier(.2,1.4,.3,1) both; }
 @keyframes respect { 0% { opacity: 0; transform: translateY(20px) scale(.6); } 40% { opacity: 1; transform: translateY(-6px) scale(1.15); } 100% { opacity: 1; transform: none; } }
 .stat:first-child b { color: #9dffb0; }
+
+.intro-why { margin-top: 10px; color: #ffe9f3; letter-spacing: .08em; }
+.district { display: inline-grid; justify-items: center; padding: 14px 30px 12px; margin: 0 0 30px; border: 3px solid #ff2e88; border-radius: 14px;
+  transform: rotate(-2deg); background: rgba(18,4,31,.6);
+  box-shadow: 0 0 12px #ff2e88, inset 0 0 12px rgba(255,46,136,.5); animation: signOn 4s steps(1) infinite; }
+.district b { font: italic 400 clamp(30px, 5vw, 58px)/1 var(--serif); letter-spacing: .06em; color: #fff4ec;
+  text-shadow: 0 0 6px #ff2e88, 0 0 18px #ff2e88, 0 0 40px #ff2e88; }
+.district-welcome { font-size: 11px; letter-spacing: .4em; text-transform: uppercase; color: #2de2e6; text-shadow: 0 0 8px #2de2e6; }
+.district-why { font-size: 11px; color: #ffe14d; margin-top: 6px; text-shadow: 0 0 8px rgba(255,225,77,.6); }
+.cinematic .district { margin-top: 56px; }
+@keyframes signOn { 0%, 61%, 63%, 100% { opacity: 1; } 62% { opacity: .45; } }
+.district:hover b { text-shadow: 0 0 8px #ffe14d, 0 0 26px #ff2e88, 0 0 60px #ff2e88; }
