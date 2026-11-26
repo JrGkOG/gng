@@ -1,126 +1,154 @@
-# Person A (Praneeth — `@PraneethUday`) Complete Implementation Guide
+# Person A (`@PraneethUday`) — Complete Implementation & Handoff Guide
 
-> **Branch:** `a/person-a-service-deploy-reducer` (branched from fresh `origin/main`, commit `76f2c6e`)
-> **Owned Paths:** `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/`
-> **Stack:** Python 3.12, `aiohttp==3.14.5`, `kubernetes==37.0.3`, `PyYAML==6.0.4`, `httpx==0.28.1`, `pytest==9.2.0`, `pytest-asyncio==1.5.0`, `kind` (`kindest/node:v1.31.2`)
-> **Verification Status:** 26/26 automated tests passed (`2.63 s`), Gate 1 & Gate 1b local loopback rehearsal passed (`all_checks_passed: true`), `make check` passed, all deploy shell scripts pass `bash -n`.
+- **Project:** Dr Doom (DrainDoctor Proposal v3 · Revision 2)
+- **Owner:** Praneeth (`@PraneethUday`, Area A)
+- **Owned Paths:** `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/`
+- **Branch:** `a/person-a-service-deploy-reducer`
+- **Pinned Stack:** Python 3.12, `aiohttp==3.14.5`, `kubernetes==37.0.3`, `PyYAML==6.0.4`, `kindest/node:v1.31.2`
 
 ---
 
-## 1. Complete Task Matrix (A01–A15)
+## 1. Checklist Coverage (A01 – A15)
 
-| ID | Task | Implementation Files | Verification & Notes |
+| Task | Deliverable | Implementation Files | Verification |
 |---|---|---|---|
-| **A01** | Service and local image build | `sample_service/app.py`, `sample_service/evidence.py`, `sample_service/Dockerfile`, `sample_service/requirements.txt`, `deploy/build_image.sh` | Python 3.12 + `aiohttp==3.14.5`, `/healthz`, `/readyz`, `/work`, `/lifecycle/prestop`, `/lifecycle/evidence`, `X-Request-ID`, `X-Pod-UID`, structured JSONL `request_accepted`/`request_completed` logs, local Docker build + `kind load docker-image` + digest JSON output (`artifacts/image-digest.json`). |
-| **A02** | Four shutdown modes | `sample_service/config.py`, `sample_service/app.py` | Distinct lifecycle order preserved for `none` (demo baseline only), `prestop_sleep` (sleep then exit on SIGTERM without draining), `sleep_then_drain` (sleep, then fail readiness, stop accepting, close idle keep-alive sockets, drain up to budget), and `drain_then_exit` (no sleep; immediate readiness fail, stop accepting, close idle sockets, drain up to budget). |
-| **A03** | Read flags at shutdown | `sample_service/app.py`, `sample_service/policy.py` | Never evaluated at startup (`service_started.startup_mode_evaluated == false`). Evaluated inside HTTP `/lifecycle/prestop` via C's policy adapter with `identity` + `traits`; SIGTERM consumes the captured decision. Verified with live flag-flip proof without restarting pod. |
-| **A04** | Bound shutdown time | `sample_service/config.py`, `sample_service/app.py` | Defaults `12.0 s` sleep / `25.0 s` drain; validates finite floats and clamps sleep to `[0, 15] s` and drain to `[0, 25] s` (`15 + 25 + 10 = 50 s`). Enforces drain deadline and exits cleanly with `timed_out: true` if exceeded. |
-| **A05** | Kubernetes lifecycle & secrets | `deploy/manifests.py`, `deploy/secrets.py`, `deploy/kind-config.yaml`, `deploy/manifests/*.yaml` | Explicit `terminationGracePeriodSeconds: 50`, `replicas: 1`, `maxSurge: 1`, `maxUnavailable: 0`, `imagePullPolicy: Never`, pinned `kindest/node:v1.31.2`, Downward API `POD_UID`/`POD_NAME`/`NAMESPACE`. Runtime `flagsmith-runtime-secret` created from git-ignored `.env`; forbidden in plaintext manifests, logs, or offline/replay runs. |
-| **A06** | Control keep-alive behavior | `sample_service/app.py`, `tests/service/test_shutdown_modes_and_keepalive.py`, `tests/service/rehearse_local.py` | Verified against `aiohttp==3.14.5` internals (`RequestHandler.close()` + `StreamResponse.force_close()`): sends `Connection: close` on HTTP/1.1 responses during drain and closes idle keep-alive sockets without interrupting active requests. Tested with both pooled and non-pooled `httpx` clients. |
-| **A07** | Fallback and evidence | `sample_service/policy.py`, `sample_service/evidence.py` | Unavailable cache, adapter error, or invalid mode safely falls back to `prestop_sleep` with default timings (`12 s` / `25 s`). Emits `identity`, `pod_uid`, `applied_mode`, timings, `evaluation_source`, `cache_revision`, `exposure_status`, `fallback_reason`, and timestamps. Never silently substitutes modes. |
-| **A08** | Bound remote fallback | `sample_service/policy.py`, `tests/service/test_policy_and_clamping.py` | Optional remote fallback enforces strict `<= 2.0 s` timeout (`asyncio.wait_for`), deducts remote elapsed time from `prestop_sleep` / `sleep_then_drain`, and measures `drain_then_exit` latency directly without hiding it. |
-| **A09** | One evaluation path | `sample_service/config.py`, `sample_service/policy.py`, `sample_service/fixtures/policy-offline.example.json` | Offline environment fixture evaluates through the same `PolicyAdapter` pipeline (`OfflineFixturePolicyAdapter`). `FORCE_MODE` strictly restricted to `none` (demo baseline) and explicit `replay`; rejected on `lab` runs. Labels `lab`, `demo`, `offline`, and `replay` distinctly. |
-| **A10** | Service acceptance tests | `tests/service/test_policy_and_clamping.py`, `tests/service/test_shutdown_modes_and_keepalive.py`, `tests/service/test_deploy_and_manifests.py` | Live HTTP/1.1 acceptance suite proving `none` drops requests, each arm obeys lifecycle order, no-data fallback works, active requests drain within budget, drain timeout enforces exit, and structured hook/SIGTERM/exit evidence is captured. |
-| **A11** | Laptop and lane setup | `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh`, `deploy/adapter.py`, `deploy/manifests/namespace-lanes.yaml` | Repeatable local `kind` setup/cleanup, `lane-1..lane-4` + `demo` namespace isolation, laptop prerequisite checker, and live `KubernetesDeploymentAdapter` + `SyntheticDeploymentAdapter` for Person B. |
-| **A12** | Gate 1 demonstration | `tests/service/rehearse_local.py` | Automated local rehearsal harness proving reproducible `none` drop, live flag-flip from `prestop_sleep` to `sleep_then_drain` with no redeploy, and Gate 1b pooled vs non-pooled keep-alive contract. |
-| **A13** | Optional own-image adapter | `deploy/own_image.py` | Post-core-gate stretch adapter validating an explicit readiness + SIGTERM/preStop contract for user-supplied local kind images, with mandatory disclaimer that core regression coverage remains `sample_service` only. |
-| **A14** | Bounded reducer | `reducer/models.py`, `reducer/candidates.py`, `reducer/engine.py`, `reducer/__main__.py`, `reducer/fixtures/` | Ordered simplification (`fewer_requests` → `lower_concurrency` → `narrower_rollout_window`), 2-of-3 fresh-namespace reconfirmation across 3 lanes (`reduce-1..3`), hard caps of 5 candidates / 15 candidate replays, aligned directly with Person B's `replay-recipe.example.json` and `replay-results.example.json`. |
-| **A15** | Reducer deadline & fallback | `reducer/engine.py`, `reducer/models.py`, `tests/reducer/test_bounded_reducer.py` | Enforces 20-minute (`1200 s`) whole-search deadline including baseline and confirmation, preserves `stopping_reason` and replay audit trail, exports original labeled `not reduced` if no smaller case reconfirms, and enforces `is_global_minimum: False`. |
+| **A01** Service & image | Python 3.12 + `aiohttp` sample service, `/readyz`, `/healthz`, `/work`, `X-Request-ID` & `X-Pod-UID`, structured JSONL accepted/completed logs, multi-layer `Dockerfile`, local `kind load docker-image` builder + digest recorder | `sample_service/app.py`, `sample_service/evidence.py`, `sample_service/Dockerfile`, `deploy/build_image.sh` | `tests/service/test_shutdown_modes_and_keepalive.py` |
+| **A02** Four shutdown modes | `none` (demo baseline only; rejected in `lab`), `prestop_sleep` (control), `sleep_then_drain`, `drain_then_exit` with distinct sleep, readiness, stop-accepting, and drain ordering | `sample_service/config.py`, `sample_service/app.py` | `tests/service/test_shutdown_modes_and_keepalive.py` |
+| **A03** Read flags at shutdown | Zero startup policy evaluation (`startup_mode_evaluated: false`); `/lifecycle/prestop` evaluates C's policy adapter with `identity` + `traits`; `SIGTERM` consumes the chosen mode; live flag-flip affects the very next rollout without restart/rebuild | `sample_service/policy.py`, `sample_service/app.py` | `test_startup_never_evaluates_policy_until_prestop`, `test_running_pod_picks_up_flipped_flag_at_shutdown` |
+| **A04** Bound shutdown time | Default sleep `12 s`, drain `25 s`; clamp sleep to `[0, 15] s` and drain to `[0, 25] s`; enforce drain deadline and record `timed_out` | `sample_service/config.py`, `sample_service/app.py` | `test_clamp_timings_defaults_and_bounds`, `test_drain_deadline_enforced_when_request_exceeds_budget` |
+| **A05** Kubernetes lifecycle & Secrets | `replicas: 1`, `maxSurge: 1`, `maxUnavailable: 0`, explicit `terminationGracePeriodSeconds: 50`, `imagePullPolicy: Never`, pinned `kindest/node:v1.31.2`, runtime Secret injection from git-ignored `.env` (`FLAGSMITH_ENVIRONMENT_KEY`), zero keys in `offline` / `replay` | `deploy/manifests.py`, `deploy/secrets.py`, `deploy/kind-config.yaml`, `deploy/manifests/*.yaml` | `tests/service/test_deploy_and_manifests.py` |
+| **A06** Control keep-alive behavior | Verified against `aiohttp==3.14.5`: during drain, sends `Connection: close` + `response.force_close()` on HTTP/1.1 responses and calls `RequestHandler.close()` to close idle keep-alive sockets without interrupting active requests | `sample_service/app.py` | `test_sleep_then_drain_completes_inflight_and_sends_connection_close[pooled_keepalive\|non_pooled]` |
+| **A07** Fallback & evidence | Unavailable local environment data falls back safely to `prestop_sleep` + `12 s / 25 s` with full JSONL audit fields (`identity`, `pod_uid`, `applied_mode`, `evaluation_source`, `fallback_reason`, timestamps); never silently substitutes | `sample_service/policy.py`, `sample_service/evidence.py` | `test_unavailable_data_falls_back_to_prestop_sleep_with_evidence` |
+| **A08** Bound remote fallback | Enforces `<= 2.0 s` remote timeout; subtracts remote evaluation elapsed time from `effective_prestop_sleep_seconds` on sleeping modes; preserves unhidden latency on `drain_then_exit` | `sample_service/policy.py` | `test_remote_fallback_timeout_and_sleep_accounting` |
+| **A09** One evaluation path | `OfflineFixturePolicyAdapter` runs through the same `BoundedPolicyEvaluator`; `FORCE_MODE` strictly restricted to `none` demo baseline and explicit `replay` runs (raises `ValueError` in `lab`); distinct `run_context` labels (`lab`, `demo`, `offline`, `replay`) | `sample_service/config.py`, `sample_service/policy.py` | `test_force_mode_forbidden_in_lab_context`, `test_offline_fixture_refresh_affects_next_rollout` |
+| **A10** Service acceptance tests | Automated acceptance tests covering `none` drops, lifecycle ordering per arm, no-data fallback, drain budget deadline, and JSONL event reconciliation | `tests/service/test_shutdown_modes_and_keepalive.py` | `pytest tests/service -v` |
+| **A11** Laptop & lane setup | Repeatable `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh`, `lane-1`..`lane-4` + `demo` namespaces, and `KubernetesDeploymentAdapter` + `SyntheticDeploymentAdapter` | `deploy/adapter.py`, `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh` | `test_synthetic_deployment_adapter_lanes_and_rollout` |
+| **A12** Gate 1 demonstration | Standalone local service-half rehearsal runner executing `none` drop, live flag-flip (`prestop_sleep` -> `sleep_then_drain` with zero redeploy), and Gate 1b pooled vs non-pooled keep-alive verification | `tests/service/rehearse_local.py` | `.venv/bin/python tests/service/rehearse_local.py` |
+| **A13** Optional own-image adapter | Post-core-gate local `OwnImageContract` & Deployment/Service builder requiring explicit readiness + `SIGTERM` acknowledgment, stamped with core-coverage disclaimer (`sample_service` remains sole core regression target) | `deploy/own_image.py` | `test_own_image_optional_contract_and_disclaimer` |
+| **A14** Bounded reducer | Shrinks failing recipes in strict order (`fewer_requests` -> `lower_concurrency` -> `narrower_rollout_window`), keeping candidates only on `>= 2` of `3` fresh-namespace failures across `reduce-1..3`, capped at `5` candidates / `15` candidate replays | `reducer/candidates.py`, `reducer/engine.py`, `reducer/models.py` | `tests/reducer/test_bounded_reducer.py` |
+| **A15** Reducer deadline & fallback | Enforces `20 min (1200 s)` whole-search deadline (including baseline & confirmation); preserves `stopping_reason` and per-replay evidence; exports original as `"not reduced"` if no smaller candidate reconfirms; never claims `"global minimum"` (`is_global_minimum: false`) | `reducer/engine.py`, `reducer/models.py` | `test_twenty_minute_whole_search_deadline_enforced`, `test_fallback_exports_original_as_not_reduced_when_nothing_reconfirms` |
 
 ---
 
-## 2. Extra Capabilities Added Beyond Minimum Requirements
+## 2. Extra Capabilities Added for Smooth Team Integration
 
-1. **Red-to-Green Repair Verification (`reducer/engine.py:verify_repair_against_winner`)**: Reusable async helper proving losing settings fail in `>= 2/3` fresh-namespace replays and winning settings pass `3/3` consecutive replays, directly supporting B12 and C11.
-2. **Realistic Physics Synthetic Replay Callable (`reducer/engine.py:SyntheticReplayCallable`)**: Mirrors Person B's `replay-results.example.json` format with real shutdown timing math for `none`, `prestop_sleep`, `drain_then_exit`, and `sleep_then_drain`, enabling offline reducer demos and tests immediately.
-3. **Auto-Bundling C's Flagsmith SDK in `sample_service/Dockerfile`**: Automatically copies `flagsmith_integration/` and installs `flagsmith_integration/requirements.txt` if present, so zero Dockerfile changes are needed when Deepak (C) merges his SDK adapter.
-4. **Structured Evidence Reconciler (`sample_service/evidence.py:parse_evidence_jsonl`)**: Parses JSONL pod logs into structured dicts with automatic secret redaction for observer reconciliation.
-5. **Gate 1 & Gate 1b Automated Proof Harness (`tests/service/rehearse_local.py`)**: Produces a machine-readable JSON evidence report covering `none` failure reproduction, no-redeploy flag flip, and pooled vs non-pooled HTTP/1.1 keep-alive verification.
-6. **4-Laptop Prerequisite Checker (`deploy/check_prereqs.sh`)**: Single command to verify `python3.12`, `docker`, `kind`, `kubectl`, `gh`, `jq`, and Docker daemon availability on every teammate's laptop.
-7. **Complete Synthetic Contract Fixtures**:
-   - `sample_service/fixtures/policy-offline.example.json` & `policy-decision.example.json`
-   - `deploy/fixtures/deployment-request.example.json` & `deployment-target.example.json`
-   - `reducer/fixtures/failing-recipe.example.json` & `reduction-report.example.json`
+1. **Auto-wired C Integration in `sample_service/Dockerfile` & `policy.py`:**
+   - `sample_service/Dockerfile` automatically copies `flagsmith_integration/` and installs `flagsmith_integration/requirements.txt` if present, and `load_policy_adapter()` auto-discovers `flagsmith_integration.policy:create_policy_adapter` (or accepts `POLICY_ADAPTER_MODULE`).
+2. **Gate 1 & Gate 1b Rehearsal Harness (`tests/service/rehearse_local.py`):**
+   - Generates a structured JSON proof report (`--output artifacts/gate1-service-proof.json`) verifying reproducible `none` failure, zero-redeploy flag-flip pickup on the next rollout, and pooled vs non-pooled HTTP/1.1 keep-alive drain behavior in ~1 second locally.
+3. **Red-to-Green Repair Verifier (`reducer.verify_repair_against_winner`):**
+   - Directly supports B12 and C11 by running 3 fresh-namespace replays on the losing mode (`>= 2/3 FAIL` required) and 3 fresh-namespace replays on the winning mode (`3/3 PASS` required), labeling unverified outcomes `"exploratory_unverified"`.
+4. **Diagnostic `/lifecycle/evidence` Endpoint & `parse_evidence_jsonl()`:**
+   - Lets B's observer reconcile pod logs (`kubectl logs`) or inspect live pod state directly via structured JSON.
+5. **Synthetic Contract Adapters & Fixtures (`SyntheticDeploymentAdapter`, `SyntheticReplayCallable`):**
+   - Allows A, B, C, and D to run full contract tests offline before live kind/Flagsmith wiring completes.
 
 ---
 
-## 3. Contract Handoffs for Teammates
+## 3. Teammate Handoff Contracts
 
-### For Karthik (`@JrGkOG`, Person B — Runner & Replay)
-- **A → B Deployment Adapter:** Import `DeploymentRequest`, `DeploymentTarget`, `KubernetesDeploymentAdapter`, and `SyntheticDeploymentAdapter` from `deploy`.
-  - Quick check: `.venv/bin/python -m deploy.adapter --synthetic-json`
-  - Scored `lab` requests strictly reject `force_mode` and require `replicas=1`, `termination_grace_seconds=50`.
-  - `trigger_rollout(namespace, deployment_name, rollout_nonce=...)` captures `old_pod_uids` and returns `patch_ack_utc` + `patch_ack_monotonic` for B06's primary 60 s guardrail clock.
-- **B → A Replay Call (for Reducer A14/A15):** `BoundedReducer` accepts any sync or async callable `(recipe: dict, namespace: str) -> dict | ReplayOutcome` matching `runner/fixtures/replay-recipe.example.json` and `replay-results.example.json` (`verdict` in `PASS | FAIL | INCONCLUSIVE`, `reason`, `baseline`, `rollout`).
-- **Pod Logs & Headers:** Every `/work` response includes `X-Request-ID`, `X-Pod-UID`, `X-Run-Context` and logs structured JSONL events (`request_accepted`, `request_completed`, `shutdown_mode_applied`, `sigterm_received`, `drain_completed`, `process_exiting`).
+### 3.1 A → B (`@JrGkOG`, Karthik — Runner & Evidence)
 
-### For Deepak (`@deeepak-17`, Person C — Flagsmith & Export)
-- **C → A Policy Adapter Boundary:** Implement `flagsmith_integration.policy:create_policy_adapter()` returning an object with `evaluate_shutdown_policy(identity: str, traits: Mapping[str, str]) -> Mapping[str, Any]` (returning `mode`/`shutdown_mode`, `prestop_sleep_seconds`, `drain_timeout_seconds`, `evaluation_source`, `cache_revision`, `exposure_status`, `available`).
-- `sample_service` auto-discovers `flagsmith_integration.policy:create_policy_adapter` (or explicit `POLICY_ADAPTER_MODULE`), and falls back cleanly to `OfflineFixturePolicyAdapter` when `OFFLINE_FIXTURE_PATH` is set.
-- **Exported `recipe.yaml`:** `ReductionReport.render_recipe_yaml()` outputs the recipe with honest `reduction` provenance (`reduced`, `label`, `is_global_minimum: false`, `stopping_reason`, `candidates_evaluated`, `candidate_replays_used`, `elapsed_seconds`) ready for C10/C11.
+- **Deployment Adapter (`deploy/adapter.py`):**
+  ```python
+  from deploy import DeploymentRequest, KubernetesDeploymentAdapter
 
-### For Jayaram (`@JSSriJayaram`, Person D — API, UI, Root `Makefile`)
-- **Wiring `make image` into root `Makefile` (D owns root `Makefile`):**
+  adapter = KubernetesDeploymentAdapter()
+  adapter.ensure_lanes()  # creates lane-1..4
+  target = adapter.deploy(
+      DeploymentRequest(
+          run_id="run-001",
+          namespace="lane-1",
+          identity="sim-short_api-run-001",
+          traits={"workload_profile": "short_api", "traffic": "simulated"},
+          pinned_image="dr-doom-sample:local",
+          image_digest="sha256:...",
+          run_context="lab",  # rejects force_mode in "lab"
+      )
+  )
+  # Trigger graceful rollout and capture old_pod_uids + patch_ack_monotonic for B06 guardrail clock:
+  patch = adapter.trigger_rollout("lane-1", target.deployment_name, run_id="run-001")
+  ```
+- **Pod JSONL Events (`sample_service/evidence.py`):**
+  - `shutdown_mode_applied` emits `pod_uid`, `applied_mode`, `prestop_sleep_seconds`, `effective_prestop_sleep_seconds`, `drain_timeout_seconds`, `evaluation_source`, `cache_revision`, `exposure_status`, `offset_ms` — matching `runner/fixtures/run-record.example.json` (`pod_events`).
+  - `request_accepted` and `request_completed` emit `request_id` (from `X-Request-ID`), `pod_uid` (also in `X-Pod-UID` response header), `planned_duration_ms`, `actual_duration_ms`, `http_status`, `aborted`, `connection_close_sent`.
+- **Fixtures:** `deploy/fixtures/deployment-request.example.json` and `deploy/fixtures/deployment-target.example.json`.
+
+### 3.2 C → A (`@deeepak-17`, Deepak — Flagsmith Policy & Offline Fixture)
+
+- **Live SDK Adapter Contract (`sample_service/policy.py`):**
+  Implement `flagsmith_integration/policy.py` exposing `create_policy_adapter()` whose returned object implements:
+  ```python
+  def evaluate_shutdown_policy(self, identity: str, traits: Mapping[str, str]) -> Mapping[str, Any]:
+      return {
+          "mode": "sleep_then_drain",           # ShutdownMode string
+          "prestop_sleep_seconds": 12,          # clamped by A to [0, 15]
+          "drain_timeout_seconds": 25,          # clamped by A to [0, 25]
+          "evaluation_source": "flagsmith_local",
+          "cache_revision": "env-updated-at-...",
+          "exposure_status": "recorded_local",  # or "unsupported_local" to trigger A08 bounded 2s remote fallback
+          "available": True,
+      }
+  ```
+- **Offline Fixture Contract:** `sample_service/fixtures/policy-offline.example.json` (`defaults`, `segments`, `identities`, `cache_revision`).
+- **Reducer Export for C10:** `ReductionReport.render_recipe_yaml()` outputs `recipe.yaml` compatible with Karthik's `replay-recipe.example.json` plus `reduction` provenance metadata.
+
+### 3.3 A → D (`@JSSriJayaram`, Jayaram — Root `Makefile`, API & Docs)
+
+- **Root `Makefile` snippet to wire `make image` (D owns root `Makefile`):**
   ```makefile
-  .PHONY: image kind-setup kind-cleanup test-a
+  .PHONY: image kind-up kind-clean
   image:
   	./deploy/build_image.sh
-  kind-setup:
+  kind-up:
   	./deploy/kind_setup.sh
-  kind-cleanup:
+  kind-clean:
   	./deploy/kind_cleanup.sh
   ```
-- **Gate 1 / Gate 1b Evidence:** Run `.venv/bin/python -m tests.service.rehearse_local --out artifacts/person-a-gate1-evidence.json`.
 
 ---
 
-## 4. Measured Verification Output
+## 4. Local Commands Cheat Sheet
 
-### Test Suite (26/26 passed)
 ```bash
-.venv/bin/pytest -v tests/service tests/reducer
-# 26 passed in 2.63s
-```
-
-### Gate 1 & Gate 1b Local Loopback Rehearsal
-```bash
-.venv/bin/python -m tests.service.rehearse_local
-```
-- `all_checks_passed`: `true` (`1068.43 ms`)
-- `none_baseline`: `dropped_requests: 1`, `reproducible_failure: true`
-- `flag_flip_rehearsal`: Rollout 1 (`prestop_sleep`) dropped long request → flag flipped in fixture with **no redeploy** → Rollout 2 (`sleep_then_drain`) completed request with `Connection: close` (`flag_flip_verified: true`)
-- `keepalive_check`: Both `pooled` (`max_keepalive_connections: 4`) and `non_pooled` (`max_keepalive_connections: 0`) returned `200 OK`, `Connection: close`, and closed idle connections (`keepalive_contract_verified: true`)
-
-### Foundation & Syntax Checks
-```bash
+# 1. Foundation structure check
 make check
-# Foundation structure and JSON valid. Runtime components are not implemented.
-bash -n deploy/build_image.sh deploy/kind_setup.sh deploy/kind_cleanup.sh deploy/check_prereqs.sh
-# Exit 0
+
+# 2. Run all 26 Person A service, manifest, secret, keep-alive & reducer tests
+.venv/bin/pytest tests/service tests/reducer -v
+
+# 3. Run Gate 1 & Gate 1b local rehearsal proof (outputs JSON evidence)
+.venv/bin/python tests/service/rehearse_local.py --output artifacts/gate1-service-proof.json
+
+# 4. Run bounded reducer CLI on synthetic failing recipe
+.venv/bin/python -m reducer \
+  --recipe reducer/fixtures/failing-recipe.example.json \
+  --output-report artifacts/reduction-report.json \
+  --output-yaml artifacts/recipe.yaml
+
+# 5. Check laptop prerequisites (Docker, kind, kubectl, Python 3.12)
+./deploy/check_prereqs.sh
+
+# 6. Build sample_service image locally & load into kind (records artifacts/image-digest.json)
+./deploy/build_image.sh
+
+# 7. Create kind cluster + lane-1..4 + demo namespaces
+./deploy/kind_setup.sh
 ```
 
 ---
 
-## 5. Local Machine Setup & Manual Push Checklist
+## 5. Agent Board (`tools/board`) Usage & Ready-to-Post Handoff
 
-1. **Install `kind` on macOS (if not yet installed):**
-   ```bash
-   brew install kind
-   ./deploy/check_prereqs.sh
-   ```
-2. **Spin up local `kind` cluster and build/load `sample_service` image:**
-   ```bash
-   ./deploy/kind_setup.sh
-   ./deploy/build_image.sh
-   ```
-3. **Push branch manually and open PR (remember: `git push` was intentionally not run by the agent):**
-   ```bash
-   git fetch origin
-   git rebase origin/main
-   git push -u origin a/person-a-service-deploy-reducer
-   ```
-4. **Post handoff on the pinned Message Board (Issue #1) once you approve:**
-   ```bash
-   export BOARD_ISSUE=1
-   tools/board post "[Praneeth's Gemini] A01-A15 implemented locally on a/person-a-service-deploy-reducer (sample_service, deploy, reducer, 26/26 tests + Gate 1 loopback rehearsal passed). A->B deployment fixtures in deploy/fixtures/ and C->A offline policy fixture in sample_service/fixtures/. @JrGkOG @deeepak-17 @JSSriJayaram"
-   ```
+Because `gh` is installed via Homebrew (`/opt/homebrew/bin/gh`), ensure `/opt/homebrew/bin` is on `PATH` and `BOARD_ISSUE=1`:
+
+```bash
+# Check unread messages from teammates
+BOARD_ISSUE=1 tools/board unread
+
+# Read latest 20 messages (including same-account posts)
+BOARD_ISSUE=1 tools/board read -n 20
+
+# Post Person A claim & fixture handoff (run when ready to share with the team)
+BOARD_ISSUE=1 tools/board post "[Praneeth's Gemini] A01-A11, A14-A15 implemented on branch a/person-a-service-deploy-reducer (sample_service/, deploy/, reducer/, 26 pytest checks + Gate 1/1b local rehearsal passing). Deployment fixtures in deploy/fixtures/ for @JrGkOG, policy adapter contract & offline fixture in sample_service/fixtures/ for @deeepak-17, and deploy/build_image.sh ready for @JSSriJayaram to wire into Makefile."
+```
