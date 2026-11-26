@@ -160,7 +160,7 @@ function CursorGlow() {
 }
 
 function Marquee() {
-  const text = "📻 NOW PLAYING · SIMULATED TRAFFIC FM ✶ NOT REAL USERS ✶ SAMPLE SERVICE ON KIND ✶ STAY TUNED FOR THE ROLLOUT ✶ ";
+  const text = "📻 SIMULATED TRAFFIC FM ✶ NOT REAL USERS ✶ 1 · NEW VERSION ROLLS OUT ✶ 2 · OLD POD GETS SIGTERM ✶ 3 · preStop ASKS FLAGSMITH HOW TO SHUT DOWN ✶ 4 · SLEEP 12 s / DRAIN 25 s ✶ 5 · NEW POD TAKES THE TRAFFIC ✶ 6 · WE COUNT EVERY LOST REQUEST ✶ ";
   return (
     <div className="marquee" role="note" aria-label="Simulated traffic: generated requests against a sample service, not real users.">
       <div className="marquee-track" aria-hidden>{text.repeat(6)}</div>
@@ -212,7 +212,7 @@ function Wanted({ lost, total }: { lost: number; total: number }) {
   return (
     <div className={`wanted ${stars ? "hot" : ""}`} aria-label={`${stars} of 5 heat stars: ${lost} of ${total} requests lost`}>
       {[0, 1, 2, 3, 4].map((i) => <span key={i} className={i < stars ? "on" : ""} style={{ animationDelay: `${i * 120}ms` }}>★</span>)}
-      <small className="mono">heat</small>
+      <small className="mono">heat · 1 star per 10% of requests lost</small>
     </div>
   );
 }
@@ -252,17 +252,23 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <City3D pods={pods} />
-      <p className="kicker">welcome to kube city · every pod has to die sometime · flagsmith decides how</p>
+      <City3D pods={pods} lossRate={total ? lost / total : 0} />
+      <p className="kicker">kube city · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
       <h1>
         <span className="line"><span>No request</span></span>
         <span className="line"><span>gets <em className="neon">left behind.</em></span></span>
       </h1>
+      <p className="lede">
+        Every deploy kills the old pod. If it dies too early, live requests die with it.
+        Dr Doom replays real rollouts on a local cluster, lets Flagsmith assign one of four shutdown strategies,
+        counts every request that got lost, and keeps the strategy that loses none.
+      </p>
       <Wanted lost={lost} total={total} />
       <div className="stats">
-        <Stat label="missions" value={runs.length} />
-        <Stat label="requests on the street" value={total} />
-        <Stat label="requests lost" value={lost} warn={lost > 0} />
+        <Stat label="respect: requests kept alive" value={total - lost} />
+        <Stat label="rollouts replayed" value={runs.length} />
+        <Stat label="requests sent during rollouts" value={total} />
+        <Stat label="requests lost (failed or no answer)" value={lost} warn={lost > 0} />
       </div>
     </header>
   );
@@ -308,7 +314,8 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   const ok = r.requests_total ? r.requests_completed / r.requests_total : 0;
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
-      <div className="mission mono">mission</div>
+      <div className="mission mono">rollout</div>
+      {r.state === "completed" && r.requests_completed > 0 && <div className="respect" title="respect = requests this rollout kept alive">respect +{r.requests_completed}</div>}
       {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed + r.requests_unobserved === 0 ? "passed" : "failed"}</div>}
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
@@ -318,6 +325,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
       <p className="mono">{r.profile} → <span style={{ color: "var(--c)" }}>{r.assigned_mode}</span></p>
       <div className="bar"><i style={{ width: `${ok * 100}%` }} /></div>
       <p className="mono small">{r.requests_completed} ok · {r.requests_failed} failed · {r.requests_unobserved} not observed</p>
+      {r.state === "completed" && r.requests_completed > 0 && <div className="respect" title="respect = requests this rollout kept alive">respect +{r.requests_completed}</div>}
       <ul className="objectives mono">
         <li className={r.requests_failed + r.requests_unobserved === 0 ? "done" : "fail"}>Keep every request alive</li>
         <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Finish the rollout</li>
@@ -335,7 +343,7 @@ function Timeline({ run }: { run: RunRecord }) {
       <div className="letterbox top" /><div className="letterbox bottom" />
       <Radar run={run} />
       <div className="panel-head">
-        <h2><span className="num">02</span> Replay <em>{run.run_id}</em></h2>
+        <h2><span className="num">02</span> Replay <em>what happened, in order</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
       </div>
       <p className="mono small">identity {run.assignment.identity} · assigned <b style={{ color: hue(run.assignment.assigned_mode) }}>{run.assignment.assigned_mode}</b> · seed {run.seed}</p>
@@ -365,7 +373,7 @@ function Profile({ p }: { p: ProfileResult }) {
   const most = Math.max(1, ...p.arms.map((a) => a.runs));
   return (
     <article className="profile electric">
-      <Slam text={p.decision === "winner" ? "mission passed · new shutdown unlocked" : p.decision === "inconclusive" ? "mission incomplete · keep the control" : p.decision === "control" ? "mission passed · control holds" : "mission failed · no data"}
+      <Slam text={p.decision === "winner" ? `mission passed · ${p.winner_mode} loses fewer requests` : p.decision === "inconclusive" ? "mission incomplete · not enough evidence, keep prestop_sleep" : p.decision === "control" ? "mission passed · prestop_sleep holds" : "mission failed · no results yet"}
         tone={p.decision === "winner" ? "good" : p.decision === "unavailable" ? "bad" : "meh"} />
       <div className="verdict" data-d={p.decision}>
         <span className="mono small">{p.profile}</span>
@@ -425,7 +433,7 @@ export default function App() {
         <Hero runs={list} pods={pods} />
 
         <section className="panel reveal">
-          <div className="panel-head"><h2><span className="num">01</span> Missions</h2><span className="mono small">pick a mission to watch the replay</span></div>
+          <div className="panel-head"><h2><span className="num">01</span> Missions</h2><span className="mono small">each mission = one rollout under one shutdown strategy · pick one to replay it</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (
             <div className="cards">
               {list.map((r, i) => <RunCard key={r.run_id} i={i} r={r} active={r.run_id === selected} onPick={() => setSelected(r.run_id)} />)}
@@ -437,7 +445,7 @@ export default function App() {
 
         <section className="panel reveal">
           <div className="panel-head">
-            <h2><span className="num">03</span> Mission result</h2>
+            <h2><span className="num">03</span> Which shutdown wins?</h2>
             {results?.ok && <span className="tag">{results.data.source}{results.data.synthetic && results.data.source !== "synthetic" ? " · synthetic" : ""}</span>}
           </div>
           {!results ? <p className="mono">loading…</p> : !results.ok ? (

@@ -322,3 +322,17 @@ h1 { font-size: clamp(56px, 10vw, 150px); }
 .stamp.pass { color: #9dffb0; border-color: #9dffb0; } .stamp.fail { color: var(--red); border-color: var(--red); }
 @keyframes stamp { from { transform: rotate(-12deg) scale(3); opacity: 0; } }
 .card { padding-bottom: 60px; }
+
+.lede { max-width: 560px; font-size: clamp(15px, 1.4vw, 18px); line-height: 1.6; color: #ffe9f3; margin: 22px 0 0; text-shadow: 0 2px 12px rgba(18,4,31,.9); }
+/* things light up under the cursor */
+h1 .line > span:hover, h2:hover, .stat:hover b, .lede:hover { text-shadow: 0 0 10px #ffe14d, 0 0 30px #ff2e88, 4px 4px 0 #2b0b4a; transition: text-shadow .2s; }
+.stat:hover b { color: #ffe14d; }
+.events li:hover span { color: #ffe14d; text-shadow: 0 0 12px rgba(255,225,77,.6); }
+.events li:hover code { text-shadow: 0 0 10px currentColor; }
+.arm:hover .arm-bar s { box-shadow: 0 0 16px var(--c); }
+.objectives li:hover { text-shadow: 0 0 8px currentColor; }
+
+.respect { position: relative; display: inline-block; margin-top: 10px; font: italic 400 18px var(--serif); text-transform: uppercase; letter-spacing: .06em;
+  color: #9dffb0; text-shadow: 2px 2px 0 #12041f, 0 0 14px rgba(157,255,176,.6); animation: respect 1.6s 1.2s cubic-bezier(.2,1.4,.3,1) both; }
+@keyframes respect { 0% { opacity: 0; transform: translateY(20px) scale(.6); } 40% { opacity: 1; transform: translateY(-6px) scale(1.15); } 100% { opacity: 1; transform: none; } }
+.stat:first-child b { color: #9dffb0; }
