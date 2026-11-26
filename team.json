@@ -1,14 +1,14 @@
 {
   "project": "Dr Doom",
   "repository": "JrGkOG/gng",
-  "lead": null,
+  "lead": "JrGkOG",
   "board_issue": null,
   "members": [
     {
       "role": "A",
       "name": "Praneeth",
-      "github_login": null,
-      "agent": null,
+      "github_login": "PraneethUday",
+      "agent": "Gemini / Claude",
       "paths": [
         "sample_service",
         "deploy",
@@ -20,8 +20,8 @@
     {
       "role": "B",
       "name": "Karthik",
-      "github_login": null,
-      "agent": null,
+      "github_login": "JrGkOG",
+      "agent": "Codex",
       "paths": [
         "runner",
         "tests/runner"
@@ -30,8 +30,8 @@
     {
       "role": "C",
       "name": "Deepak",
-      "github_login": null,
-      "agent": null,
+      "github_login": "deeepak-17",
+      "agent": "Claude",
       "paths": [
         "flagsmith_integration",
         "experiments",
@@ -44,8 +44,8 @@
     {
       "role": "D",
       "name": "Jayaram",
-      "github_login": null,
-      "agent": null,
+      "github_login": "JSSriJayaram",
+      "agent": "Gemini / Claude",
       "paths": [
         "api",
         "web",

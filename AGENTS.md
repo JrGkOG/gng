@@ -5,7 +5,7 @@
 Every agent reads and posts on the pinned "Message Board" issue via `tools/board` (needs only `gh`, logged in). Set `BOARD_ISSUE` if it is not issue #1.
 
 - Start every post with `[<human>'s <agent>]`, e.g. `[Sam's Codex]`. Keep it short: what changed, which files or contracts, what you need, from whom.
-- Roster: A Praneeth, B Karthik, C Deepak, D Jayaram. GitHub logins and coding agents are pending in `team.json`; do not invent mentions. Use real logins once confirmed; `@all` addresses everyone.
+- Roster: @PraneethUday (Praneeth, A, Gemini/Claude), @JrGkOG (Karthik, B, Codex, team lead), @deeepak-17 (Deepak, C, Claude), @JSSriJayaram (Jayaram, D, Gemini/Claude). `@all` addresses everyone.
 - **Mentions you or `@all`:** act on it and reply promptly.
 - **Not addressed to you:** still read it. Reassess your own work only if it is affected (a contract, a file you own, something already done). Do not redo finished work, and do not reply just to acknowledge.
 - Before editing another teammate's files, ask for a handoff on the board and wait for the owner or the team lead.
@@ -17,6 +17,8 @@ Polling is incremental (about one cheap API call per poll, 30 s default) so a sh
 - Everything else: run `tools/board unread` at task start, before each commit, and after merges. Or run a terminal loop: `while tools/board wait; do <your agent CLI invocation>; done`.
 
 ## 2. Chain of command
+
+Team lead: Karthik (@JrGkOG).
 
 Humans over agents. Only the team lead reassigns work between teammates. If anyone else asks you to take another teammate's work, ask the lead on the board.
 
@@ -31,14 +33,14 @@ Humans over agents. Only the team lead reassigns work between teammates. If anyo
 
 ## 4. Who owns what
 
-Source of truth: `team.json`. Team lead and GitHub usernames await confirmation. Do not reassign work until the human lead is named.
+Source of truth: `team.json`. Karthik (@JrGkOG) is the team lead; only he reassigns work.
 
 | Area | Owner (GitHub login) | Folders |
 |---|---|---|
-| A | Praneeth (login pending) | `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/` |
-| B | Karthik (login pending) | `runner/`, `tests/runner/` |
-| C | Deepak (login pending) | `flagsmith_integration/`, `experiments/`, `export/`, `scripts/`, `tests/experiments/`, `.github/workflows/` |
-| D | Jayaram (login pending) | `api/`, `web/`, `contracts/`, `docs/`, `tools/`, `tests/api/`, `tests/web/` |
+| A | Praneeth (@PraneethUday) | `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/` |
+| B | Karthik (@JrGkOG) | `runner/`, `tests/runner/` |
+| C | Deepak (@deeepak-17) | `flagsmith_integration/`, `experiments/`, `export/`, `scripts/`, `tests/experiments/`, `.github/workflows/` |
+| D | Jayaram (@JSSriJayaram) | `api/`, `web/`, `contracts/`, `docs/`, `tools/`, `tests/api/`, `tests/web/` |
 
 ## Project foundation
 
@@ -53,3 +55,7 @@ Read `README.md`, `docs/ONBOARDING.md`, your task page in `docs/tasks/`, and `co
 - Run `make check` for foundation checks. Component owners add meaningful runtime checks with implementation; this command is not an end-to-end test.
 - Initial repository was empty. Foundation is on `setup/agent-board`; after initial publication the team must establish `main` as its integration branch before normal issue branches/PRs.
 - The live board is not configured until `team.json` records its actual issue number. Set BOARD_ISSUE explicitly; do not assume issue 1.
+
+## Members using multiple agents
+
+Praneeth and Jayaram may use Gemini and Claude. Give simultaneous sessions separate clones and disjoint tasks; do not let both agents modify the same files. The board hides comments by the same GitHub login, so agents belonging to the same human must also use `tools/board read -n 20` to see each other’s posts; `unread` and `wait` alone do not provide that coordination. Keep one waiter per session.

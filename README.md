@@ -8,14 +8,14 @@ Shared repository foundation only. The service, runner, UI, native experiments a
 
 ## Team
 
-| Role | Person | Responsibility |
-|---|---|---|
-| A | Praneeth | Service, Kubernetes, image and reducer |
-| B | Karthik | Runner, traffic, evidence, replay and experiments execution |
-| C | Deepak | Flagsmith, analysis, bootstrap and CI export |
-| D | Jayaram | API, UI, packaging, documentation and coordination |
+| Role | Person and GitHub | Agent | Responsibility |
+|---|---|---|---|
+| A | Praneeth (@PraneethUday) | Gemini / Claude | Service, Kubernetes, image and reducer |
+| B | Karthik (@JrGkOG) | Codex | Runner, traffic, evidence, replay and experiments execution |
+| C | Deepak (@deeepak-17) | Claude | Flagsmith, analysis, bootstrap and CI export |
+| D | Jayaram (@JSSriJayaram) | Gemini / Claude | API, UI, packaging, documentation and coordination |
 
-GitHub logins, agents, lead and live board issue are recorded in `team.json` once confirmed. Do not infer the lead from role D.
+Team lead: **Karthik (@JrGkOG)**. The roster is confirmed in `team.json`; the live board issue is still pending GitHub authentication. Jayaram’s invitation was pending in the supplied access screenshot and must be accepted before he can use collaborator permissions.
 
 ## Start here
 

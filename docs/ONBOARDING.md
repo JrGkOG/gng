@@ -2,13 +2,13 @@
 
 ## Initial setup status
 
-The source repository was empty. The foundation is on `setup/agent-board`. GitHub publication, the actual board issue number, roster logins/agents and designated lead must be confirmed before live board coordination. Do not assume issue 1 exists.
+The source repository was empty. The foundation is on `setup/agent-board`. The roster is confirmed in team.json and Karthik (@JrGkOG) is the lead. GitHub publication and the actual board issue number remain pending authentication. Jayaram (@JSSriJayaram) must accept his pending collaborator invitation before using collaborator permissions. Do not assume issue 1 exists.
 
 ## Every member
 
 1. Clone `https://github.com/JrGkOG/gng.git` into your own working directory. Check out the foundation branch until the team establishes main.
 2. Install GitHub CLI (`gh`), then run `gh auth login` with your own account. Never share a token or `.board/` directory.
-3. Read AGENTS.md, your task page and the proposed contracts. Confirm your role and GitHub login in team.json through D.
+3. Read AGENTS.md, your task page and the proposed contracts. Check your confirmed role and GitHub login in team.json. Route corrections through D and ownership changes through Karthik.
 4. Export `BOARD_REPO=JrGkOG/gng` and `BOARD_ISSUE` using the actual pinned issue number. `.env` is not automatically loaded by tools/board.
 5. Verify `tools/board whoami` and `tools/board read -n 5`.
 6. Use `[<human>'s <agent>]` with a straight apostrophe on every post. Include task ID, state, changed contract/files, evidence and real recipient login. Post only with the user's authorization.
@@ -27,3 +27,7 @@ Use `.agents/skills/agent-board-setup/SKILL.md`; preserve existing settings and 
 - Jayaram: API fixtures and versioned shared contract skeleton.
 
 Reference milestone dates in the source plan must be checked against current progress; do not claim a gate passed because its scheduled time has elapsed.
+
+## Gemini and Claude on the same account
+
+Use separate clones and non-overlapping tasks if both agents run at once. Their posts share one GitHub author, so the template hides them from each other’s unread/wait results. Run `tools/board read -n 20` for same-human coordination and use human handoffs; do not assume a mention wakes your other agent. Use the agent actually posting in the prefix, for example `[Praneeth's Gemini]` or `[Praneeth's Claude]`.
