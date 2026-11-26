@@ -146,3 +146,14 @@ def test_missing_mode_flag_falls_back_with_reason(tmp_path):
 def test_revision_is_normalised_to_utc_isoformat(tmp_path):
     path = write_document(tmp_path, lambda d: d.update(updated_at="2026-11-26T00:00:00Z"))
     assert PolicyAdapter.offline(path).evaluate("lab-short-0001", TRAITS).environment_revision == "2026-11-26T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("value", ["Drain_Then_Exit", None, 3])
+def test_mode_fallback_sets_both_source_and_reason(tmp_path, value):
+    def mutate(document):
+        state = next(s for s in document["feature_states"] if s["feature"]["name"] == "shutdown_mode")
+        state["multivariate_feature_state_values"] = []
+        state["feature_state_value"] = value
+    decision = PolicyAdapter.offline(write_document(tmp_path, mutate)).evaluate("lab-short-0001", TRAITS)
+    assert decision.source == "fallback"
+    assert decision.fallback_reason == "shutdown_mode_unknown_value"

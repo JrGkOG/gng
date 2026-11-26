@@ -9,6 +9,7 @@ fixture via the real adapter, so A can assert on exact outputs without a key.
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,43 @@ def build_cases() -> list[dict[str, Any]]:
     ]
 
 
+def build_lookup_cases() -> list[dict[str, Any]]:
+    """B's read-only lookups: same decisions, never an exposure."""
+    adapter = PolicyAdapter.offline(ENVIRONMENT_FIXTURE)
+    name = ENVIRONMENT_FIXTURE.name
+    cases = [("lab-short-0001", {"workload_profile": "short_api"}), INVALID_CASES[0]]
+    return [
+        {
+            "input": {"identity": identity, "traits": traits, "environment_file": name},
+            "decision": adapter.lookup(identity, traits).to_dict(),
+        }
+        for identity, traits in cases
+    ]
+
+
+def _with_rehearsals_enabled(directory: Path) -> Path:
+    document = json.loads(ENVIRONMENT_FIXTURE.read_text())
+    for state in document["feature_states"]:
+        if state["feature"]["name"] == "rehearsals_enabled":
+            state["enabled"] = True
+    path = directory / "environment.rehearsals-on.synthetic.json"
+    path.write_text(json.dumps(document))
+    return path
+
+
+def build_gate_cases() -> list[dict[str, Any]]:
+    """B's rehearsals gate: open, closed by the flag, and closed for lack of data."""
+    with tempfile.TemporaryDirectory() as directory:
+        open_gate = PolicyAdapter.offline(_with_rehearsals_enabled(Path(directory))).rehearsals_enabled()
+    closed_gate = PolicyAdapter.offline(ENVIRONMENT_FIXTURE).rehearsals_enabled()
+    no_document = PolicyAdapter.offline(FIXTURES / "does-not-exist.json").rehearsals_enabled()
+    return [
+        {"name": "rehearsals_on", "note": "fixture with rehearsals_enabled switched on", "gate": open_gate.to_dict()},
+        {"name": "rehearsals_off", "note": ENVIRONMENT_FIXTURE.name, "gate": closed_gate.to_dict()},
+        {"name": "no_document", "note": "does-not-exist.json", "gate": no_document.to_dict()},
+    ]
+
+
 def main() -> None:
     document = {
         "synthetic": True,
@@ -52,7 +90,10 @@ def main() -> None:
         "environment document. Not a measured result; do not display as experiment data.",
         "sdk": "flagsmith==6.7.0",
         "environment_fixture": ENVIRONMENT_FIXTURE.name,
+        "scoring_rule": "exclude decisions where source == \"fallback\" (equivalently fallback_reason is not null)",
         "cases": build_cases(),
+        "lookup_cases": build_lookup_cases(),
+        "gate_cases": build_gate_cases(),
     }
     DECISIONS_FIXTURE.write_text(json.dumps(document, indent=2) + "\n")
 
