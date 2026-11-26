@@ -445,3 +445,63 @@ h1 em.neon { animation: wobble 4s ease-in-out 1.4s infinite, energy 2.4s ease-in
 .stamp.pass { animation: stamp .5s .9s cubic-bezier(.2,1.8,.3,1) both, sealGlow 2s 1.5s ease-in-out infinite; }
 @keyframes sealGlow { 50% { box-shadow: 0 0 18px #39ff88; } }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; filter: none; } .portal { display: none; } }
+
+/* ♾ six stones (original gem art) */
+.stones { display: grid; grid-template-columns: minmax(260px, 420px) 1fr; gap: 36px; align-items: center; }
+@media (max-width: 800px) { .stones { grid-template-columns: 1fr; } }
+.gauntlet { position: relative; aspect-ratio: 1; display: grid; place-items: center; }
+.gauntlet-ring { position: absolute; inset: 10%; border-radius: 50%; border: 2px solid rgba(212,175,55,.6);
+  box-shadow: 0 0 40px rgba(212,175,55,.25), inset 0 0 40px rgba(212,175,55,.15); animation: portalSpin 30s linear infinite;
+  background: conic-gradient(from 0deg, rgba(212,175,55,.15), transparent 20%, rgba(212,175,55,.15) 40%, transparent 60%, rgba(212,175,55,.15) 80%, transparent); }
+.stone { all: unset; cursor: pointer; position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 6px;
+  transform: rotate(calc(var(--i) * 60deg)) translateY(-150%) rotate(calc(var(--i) * -60deg)) translate(-50%, -50%); transform-origin: 0 0; }
+.stone:focus-visible .gem { outline: 2px solid #fff; outline-offset: 4px; }
+.gem { width: 44px; height: 56px; clip-path: polygon(50% 0, 100% 30%, 82% 100%, 18% 100%, 0 30%);
+  background: radial-gradient(circle at 35% 30%, #fff 0 6%, var(--g) 30%, color-mix(in srgb, var(--g) 40%, #000) 100%);
+  filter: drop-shadow(0 0 10px var(--g)) drop-shadow(0 0 22px var(--g)); animation: gemPulse 2.6s ease-in-out calc(var(--i) * .3s) infinite; transition: transform .3s; }
+.stone.on .gem, .stone:hover .gem { transform: scale(1.35); animation-duration: .9s; }
+@keyframes gemPulse { 50% { filter: drop-shadow(0 0 16px var(--g)) drop-shadow(0 0 40px var(--g)) brightness(1.3); } }
+.stone-name { font: 700 12px var(--serif); letter-spacing: .25em; text-transform: uppercase; color: var(--g); text-shadow: 0 0 8px var(--g); }
+.stone-panel { border-left: 3px solid var(--g); padding: 6px 0 6px 24px; animation: stoneIn .6s cubic-bezier(.2,1.2,.3,1) both; }
+@keyframes stoneIn { from { opacity: 0; transform: translateX(30px); filter: blur(6px); } }
+.stone-panel h3 { font: 400 clamp(30px, 4vw, 52px)/1.05 var(--serif); margin: 6px 0 12px; color: var(--g); text-shadow: 0 0 24px var(--g); }
+.stone-panel p { color: #cfe7d8; max-width: 52ch; line-height: 1.6; }
+.stone-panel b { display: inline-block; margin-top: 8px; padding: 4px 12px; border: 1px solid var(--g); border-radius: 99px; color: var(--g); }
+
+/* ⚡ avenger powers (original effects) */
+.power { overflow: visible; filter: drop-shadow(0 0 6px var(--p)); }
+.power * { fill: none; stroke: var(--p); stroke-width: 3; }
+.power-prestop_sleep .ring { transform-origin: 50% 50%; animation: shieldPulse 2.4s ease-in-out infinite; }
+.power-prestop_sleep .r2 { animation-delay: .3s; } .power-prestop_sleep .r3 { animation-delay: .6s; fill: color-mix(in srgb, var(--p) 30%, transparent); }
+.power-prestop_sleep .hex { stroke-dasharray: 6 4; animation: portalSpin 8s linear infinite; transform-origin: 50% 50%; opacity: .6; }
+@keyframes shieldPulse { 50% { transform: scale(1.08); opacity: .6; } }
+.power-sleep_then_drain .rune { stroke-dasharray: 3 5; transform-origin: 50% 50%; animation: portalSpin 6s linear infinite; }
+.power-sleep_then_drain .inner { animation-direction: reverse; animation-duration: 3s; }
+.power-sleep_then_drain .rune-star { stroke-width: 2; transform-origin: 50% 50%; animation: portalSpin 12s linear infinite reverse; }
+.power-drain_then_exit .gate { stroke-dasharray: 8 6; opacity: .7; }
+.power-drain_then_exit .bolt { fill: var(--p); stroke: #fff; stroke-width: 1.5; animation: strike 1.6s steps(1) infinite; }
+@keyframes strike { 0%, 40%, 48%, 100% { opacity: 1; } 44% { opacity: .1; } 46% { opacity: 1; filter: drop-shadow(0 0 16px var(--p)); } }
+.power-none .wave { transform-origin: 50% 50%; animation: shock 1.4s ease-out infinite; }
+.power-none .w2 { animation-delay: .7s; }
+.power-none .crack { stroke-width: 4; animation: smash 1.4s steps(1) infinite; }
+@keyframes shock { from { transform: scale(.4); opacity: 1; } to { transform: scale(4); opacity: 0; } }
+@keyframes smash { 0%, 60% { transform: none; } 62% { transform: translate(-3px, 2px); } 66% { transform: translate(3px, -2px); } }
+.power-tag { display: inline-flex; align-items: center; gap: 8px; color: var(--p); }
+.power-tag b { font: 700 14px var(--serif); letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 0 10px var(--p); }
+.card-power { position: absolute; right: 14px; top: 48px; opacity: .9; pointer-events: none; }
+
+/* 🫰 the snap */
+.snap { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 12px; margin-top: 26px; padding: 12px 22px; border-radius: 99px;
+  border: 1px solid #d4af37; color: #f5e6a8; font: 700 13px var(--serif); letter-spacing: .18em; text-transform: uppercase;
+  background: rgba(5,10,8,.7); box-shadow: 0 0 20px rgba(212,175,55,.25); transition: box-shadow .3s, transform .2s; position: relative; z-index: 1; }
+.snap:hover { box-shadow: 0 0 34px rgba(212,175,55,.6); transform: translateY(-2px); }
+.snap.fired { border-color: #ff3b4e; color: #ffb3bb; }
+.snap-gems { display: inline-flex; gap: 4px; } .snap-gems i { width: 8px; height: 10px; clip-path: polygon(50% 0, 100% 30%, 82% 100%, 18% 100%, 0 30%); }
+.snap.fired .snap-gems i { animation: gemPulse .5s infinite; }
+.snap-why { position: relative; z-index: 1; max-width: 520px; }
+.snap-dust { position: fixed; inset: 0; pointer-events: none; z-index: 120; }
+.dusting { animation: dustAway 1.6s .4s ease-in forwards; }
+@keyframes dustAway { to { opacity: 0; filter: blur(8px); transform: translateX(40px); } }
+@media (prefers-reduced-motion: reduce) { .gem, .gauntlet-ring, .power *, .dusting { animation: none !important; } }
+.card-power { top: 64px; right: 12px; opacity: .55; }
+.card h3 { padding-right: 70px; }

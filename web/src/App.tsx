@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import City3D from "./City3D";
 import ReplayRun3D from "./ReplayRun3D";
 import Skyline3D from "./Skyline3D";
+import Stones from "./Stones";
+import Snap from "./Snap";
+import { PowerFx, PowerTag, POWERS } from "./Powers";
 import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
 
 const POLL_MS = 3000;
@@ -162,7 +165,7 @@ function CursorGlow() {
 }
 
 function Marquee() {
-  const text = "⚡ THE DOOM PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · INCURSION: A NEW VERSION ARRIVES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop FLAGSMITH CHOOSES ITS VARIANT ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · EVERY CASUALTY IS COUNTED ✶ THE SNAP: rehearsals_enabled OFF HALTS EVERY TEST ✶ ";
+  const text = "♾ THE INFINITY PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · A NEW VERSION ARRIVES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop FLAGSMITH CHOOSES ITS VARIANT ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · EVERY CASUALTY IS COUNTED ✶ THE SNAP: rehearsals_enabled OFF HALTS EVERY TEST ✶ ";
   return (
     <div className="marquee" role="note" aria-label="Simulated traffic: generated requests against a sample service, not real users.">
       <div className="marquee-track" aria-hidden>{text.repeat(6)}</div>
@@ -189,9 +192,9 @@ function Intro() {
   const [phase, setPhase] = useState<"on" | "out" | "off">(() => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on"));
   const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
   useEffect(() => {
-    if (phase !== "on") return;
-    const a = setTimeout(() => setPhase("out"), 2600), b = setTimeout(() => setPhase("off"), 3400);
-    return () => { clearTimeout(a); clearTimeout(b); };
+    if (phase === "off") return;
+    const t = setTimeout(() => setPhase(phase === "on" ? "out" : "off"), phase === "on" ? 2600 : 800);
+    return () => clearTimeout(t);
   }, [phase]);
   if (phase === "off") return null;
   return (
@@ -288,10 +291,11 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
       <Wanted lost={lost} total={total} />
       <div className="stats">
         <Stat label="survivors · requests kept alive" value={total - lost} />
-        <Stat label="incursions survived or fallen" value={runs.length} />
-        <Stat label="requests sent into the incursion" value={total} />
+        <Stat label="missions fought" value={runs.length} />
+        <Stat label="requests sent into battle" value={total} />
         <Stat label="casualties · lost or no answer" value={lost} warn={lost > 0} />
       </div>
+      <Snap target=".hero h1" />
     </header>
   );
 }
@@ -336,20 +340,22 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   const ok = r.requests_total ? r.requests_completed / r.requests_total : 0;
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
-      <div className="mission mono">incursion</div>
+      <div className="mission mono">mission</div>
       {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed + r.requests_unobserved === 0 ? "survived" : "fell"}</div>}
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
         {r.synthetic && <span className="tag">synthetic</span>}
       </div>
       <h3>{r.run_id}</h3>
-      <p className="mono">{r.profile} → <span style={{ color: "var(--c)" }}>{r.assigned_mode}</span></p>
+      <div className="card-power"><PowerFx mode={r.assigned_mode} size={72} /></div>
+      <p className="mono">{r.profile} traffic →</p>
+      <PowerTag mode={r.assigned_mode} />
       <div className="bar"><i style={{ width: `${ok * 100}%` }} /></div>
       <p className="mono small">{r.requests_completed} survived · {r.requests_failed} fell · {r.requests_unobserved} vanished (no answer)</p>
       {r.state === "completed" && r.requests_completed > 0 && <div className="respect" title="survivors = requests this rollout kept alive">+{r.requests_completed} survivors</div>}
       <ul className="objectives mono">
         <li className={r.requests_failed + r.requests_unobserved === 0 ? "done" : "fail"}>No request shall fall</li>
-        <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Survive the incursion</li>
+        <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Finish the mission</li>
       </ul>
     </button>
   );
@@ -363,9 +369,9 @@ function Timeline({ run }: { run: RunRecord }) {
     <section className="panel reveal cinematic" key={run.run_id}>
       <div className="letterbox top" /><div className="letterbox bottom" />
       <Radar run={run} />
-      <District name="THE TIMELINE" why="rewind the doomed pod's final seconds, millisecond by millisecond" />
+      <District name="TIME HEIST" why="go back into the rollout and watch the doomed pod's final seconds" />
       <div className="panel-head">
-        <h2><span className="num">II</span> Timeline <em>rewind what happened</em></h2>
+        <h2><span className="num">II</span> Time heist <em>rewind what happened</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
       </div>
       <p className="mono small">identity {run.assignment.identity} · assigned <b style={{ color: hue(run.assignment.assigned_mode) }}>{run.assignment.assigned_mode}</b> · seed {run.seed}</p>
@@ -410,7 +416,7 @@ function Profile({ p }: { p: ProfileResult }) {
       <div className="arms">
         {p.arms.map((a) => (
           <div key={a.mode} className="arm" style={{ ["--c" as string]: hue(a.mode) }}>
-            <div className="arm-name mono glitch" data-t={a.mode}>{a.mode}</div>
+            <div className="arm-name glitch" data-t={POWERS[a.mode] ? `${POWERS[a.mode].hero}'s ${POWERS[a.mode].power}` : a.mode}><PowerTag mode={a.mode} /></div>
             <div className="arm-bar"><i style={{ width: `${(a.runs / most) * 100}%` }} /><s style={{ width: `${(a.eligible_runs / most) * 100}%` }} /></div>
             <div className="mono small">{a.eligible_runs}/{a.runs} eligible · {a.dropped_requests} dropped</div>
           </div>
@@ -459,8 +465,19 @@ export default function App() {
         <Hero runs={list} pods={pods} />
 
         <section className="panel reveal">
-          <District name="INCURSIONS" why="a rollout: the new version collides with the old one, and the old pod is doomed" />
-          <div className="panel-head"><h2><span className="num">I</span> Incursions</h2><span className="mono small">one incursion = one rollout under one variant (shutdown strategy) · pick one to open its timeline</span></div>
+          <District name="THE SIX STONES" why="Dr Doom is built from six parts; each stone is one of them" />
+          <div className="panel-head"><h2><span className="num">0</span> The infinity stones</h2><span className="mono small">hover or tap a stone</span></div>
+          <Stones stats={{
+            runs: list.length, requests: list.reduce((n, r) => n + r.requests_total, 0),
+            lost: list.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0),
+            events: run?.ok ? run.data.pod_events.length + run.data.requests.length : 0, lanes: 4,
+            decision: results?.ok ? `decision: ${results.data.profiles[0]?.decision ?? "pending"}` : "decision pending",
+          }} />
+        </section>
+
+        <section className="panel reveal">
+          <District name="ASSEMBLE" why="each mission is one rollout; each shutdown variant fights with one Avenger's power" />
+          <div className="panel-head"><h2><span className="num">I</span> Missions</h2><span className="mono small">one mission = one rollout under one variant · pick one to start the time heist</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (
             <div className="cards">
               {list.map((r, i) => <RunCard key={r.run_id} i={i} r={r} active={r.run_id === selected} onPick={() => setSelected(r.run_id)} />)}
@@ -487,7 +504,7 @@ export default function App() {
           )}
         </section>
       </main>
-      <footer className="foot mono small">Dr Doom · The Drain Citadel · observed failure → bounded reproducer → tested settings → CI</footer>
+      <footer className="foot mono small">Dr Doom · fan-made tribute, not affiliated with or endorsed by Marvel · observed failure → bounded reproducer → tested settings → CI</footer>
     </>
   );
 }
