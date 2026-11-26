@@ -9,6 +9,7 @@ import httpx
 from runner.evidence import PodObservation
 from runner.experiment import ScoredRun
 from runner.identity import LabIdentity, lab_identity
+from runner.lanes import LaneResult, run_lanes
 from runner.ledger import EvidenceLedger
 from runner.profiles import ClientSettings
 from runner.rehearsal import RolloutEvidence, rehearse
@@ -78,3 +79,50 @@ async def run_scored(
 
     await deliver_conversion(identity, score, publish)
     return ScoredRun(identity, assigned, score)
+
+
+@dataclass(frozen=True)
+class FrozenRun:
+    run_id: str
+    plan: WorkloadPlan
+    client: ClientSettings
+
+
+@dataclass(frozen=True)
+class FrozenBatch:
+    protocol_id: str
+    runs: tuple[FrozenRun, ...]
+
+
+async def run_scored_batch(
+    batch: FrozenBatch,
+    *,
+    ledger: EvidenceLedger,
+    assign: Callable[[LabIdentity], Awaitable[str]],
+    prepare: Callable[[str, LabIdentity], AbstractAsyncContextManager[SampleTarget]],
+    enabled: Callable[[], Awaitable[bool]],
+    publish: Callable[[LabIdentity, str], Awaitable[None]],
+    rehearsal_deadline_seconds: float,
+    lane_deadline_seconds: float,
+    client_factory: Callable[[ClientSettings], httpx.AsyncClient] = open_client,
+) -> tuple[LaneResult[ScoredRun], ...]:
+    """Run the explicit schedule supplied by the frozen experiment protocol."""
+
+    if not batch.protocol_id.strip() or not batch.runs:
+        raise ValueError("a scored batch requires a frozen protocol ID and a schedule")
+    if len({run.run_id for run in batch.runs}) != len(batch.runs):
+        raise ValueError("each scored run needs a distinct run ID")
+
+    async def execute(
+        run: FrozenRun, namespace: str, checkpoint: Callable[[], Awaitable[None]],
+    ) -> ScoredRun:
+        return await run_scored(
+            run_id=run.run_id, namespace=namespace, plan=run.plan, client_settings=run.client,
+            ledger=ledger, assign=assign, prepare=prepare, checkpoint=checkpoint,
+            publish=publish, rehearsal_deadline_seconds=rehearsal_deadline_seconds,
+            client_factory=client_factory,
+        )
+
+    return await run_lanes(
+        batch.runs, execute=execute, enabled=enabled, deadline_seconds=lane_deadline_seconds,
+    )
