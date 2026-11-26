@@ -6,11 +6,13 @@ import json
 from time import monotonic
 
 import httpx
-from kubernetes.client import CoreV1Api
+from kubernetes.client import AppsV1Api, CoreV1Api
 from kubernetes.client.exceptions import ApiException
 
 from runner.evidence import PodObservation
-from runner.scored_run import ServiceEvidence
+from runner.kube_rollout import observe_rollout
+from runner.rehearsal import RolloutEvidence
+from runner.scored_run import SampleTarget, ServiceEvidence
 from runner.workload import PlannedRequest
 
 
@@ -106,3 +108,43 @@ class PodLogCapture:
             ((offset, line) for line, offset in self._lines.items()),
             run_id=run_id, original_pod_uids=original_pod_uids,
         )
+
+
+def bind_sample_target(
+    *,
+    apps: AppsV1Api,
+    core: CoreV1Api,
+    namespace: str,
+    deployment: str,
+    run_id: str,
+    original_pod_uids: frozenset[str],
+    service_url: str,
+    observation_timeout_seconds: float,
+) -> SampleTarget:
+    """Bind a ready A deployment to the runner using a routable Service URL."""
+    selector = f"dr-doom.io/run-id={run_id}"
+    capture: PodLogCapture | None = None
+
+    async def rollout(started_at: float) -> RolloutEvidence:
+        nonlocal capture
+        capture = PodLogCapture(core, namespace, started_at)
+        return await observe_rollout(
+            apps, core, namespace=namespace, deployment=deployment, pod_selector=selector,
+            started_at=started_at, observation_timeout_seconds=observation_timeout_seconds,
+            capture_logs=capture.capture,
+        )
+
+    async def collect() -> ServiceEvidence:
+        if capture is None:
+            raise RuntimeError("sample rollout must start before collecting service evidence")
+        pods = await asyncio.to_thread(
+            core.list_namespaced_pod, namespace, label_selector=selector, _request_timeout=3,
+        )
+        await capture.capture(pod.metadata.name for pod in pods.items)
+        return capture.evidence(run_id, original_pod_uids)
+
+    return SampleTarget(
+        lambda client, request: build_work_request(client, service_url, request),
+        rollout,
+        collect,
+    )
