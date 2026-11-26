@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from reducer.engine import BoundedReducer, SyntheticReplayCallable, verify_repair_against_winner
 from reducer.runner_bridge import (
     build_reproducible_failing_recipe,
@@ -41,7 +43,7 @@ def main() -> None:
     parser.add_argument(
         "--recipe",
         default=str(Path(__file__).resolve().parent / "fixtures" / "failing-recipe.example.json"),
-        help="Path to failing recipe JSON",
+        help="Path to failing recipe YAML or JSON",
     )
     parser.add_argument(
         "--replay-adapter",
@@ -79,7 +81,34 @@ def main() -> None:
         choices=["none", "prestop_sleep", "drain_then_exit"],
         help="Shutdown mode when using --generate-failing-recipe",
     )
+    parser.add_argument(
+        "--stamp-recipe",
+        help="Stamp a YAML/JSON recipe template (e.g. reducer/fixtures/reduced-failing-recipe.example.yaml) "
+        "with the real digest from --digest-file, mark synthetic=false, preserve provenance, and write to --output-yaml",
+    )
     args = parser.parse_args()
+
+    if args.stamp_recipe:
+        digest = load_image_digest(args.digest_file)
+        template_path = Path(args.stamp_recipe)
+        stamped = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+        if not isinstance(stamped, dict):
+            raise SystemExit(f"Template recipe must be a YAML/JSON mapping: {template_path}")
+        stamped["synthetic"] = False
+        stamped["image_digest"] = digest
+        try:
+            from runner.replay import load_recipe
+
+            load_recipe(stamped)
+        except ModuleNotFoundError:
+            pass
+        rendered = yaml.safe_dump(stamped, sort_keys=False)
+        if args.output_yaml:
+            out_yaml = Path(args.output_yaml)
+            out_yaml.parent.mkdir(parents=True, exist_ok=True)
+            out_yaml.write_text(rendered, encoding="utf-8")
+        print(rendered, end="")
+        return
 
     if args.generate_failing_recipe:
         digest = load_image_digest(args.digest_file)
@@ -90,7 +119,9 @@ def main() -> None:
         print(json.dumps(recipe, indent=2))
         return
 
-    recipe_data = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
+    recipe_data = yaml.safe_load(Path(args.recipe).read_text(encoding="utf-8"))
+    if not isinstance(recipe_data, dict):
+        raise SystemExit(f"Recipe file must contain a YAML or JSON mapping: {args.recipe}")
     replay_fn = _load_replay_callable(args.replay_adapter, image=args.image, time_scale=args.time_scale)
     reducer = BoundedReducer(replay_fn, deadline_seconds=args.deadline_seconds)
     report = reducer.reduce_sync(recipe_data)

@@ -1,10 +1,93 @@
 # reducer
 
-Owner: **Person A — Praneeth (`@PraneethUday`)** *(moved from B10/B11 to A14/A15 in Revision 2)*
+Owner: **Person A — Praneeth (`@PraneethUday`)** *(moved from B10/B11 to A14/A15 in Revision 2; `doom replay` CLI in Issue #25)*
 
-Bounded failure-inducing workload reducer built against Person B's replay contract (`runner/fixtures/replay-recipe.example.json` and `replay-results.example.json`).
+Bounded failure-inducing workload reducer and `doom replay` CLI built against Person B's replay contract (`runner/replay.py`, `runner/offline_repair.py`, `runner/fixtures/replay-recipe.example.json`).
 
-## Rules & Budgets (`A14`, `A15`)
+## `doom replay` CLI (`reducer/replay_cli.py`, Issue #25)
+
+Reproduces a recorded (non-synthetic) YAML or JSON rollout failure recipe against an explicit local `kind` cluster using **no Flagsmith credentials**, verifies a proposed shutdown-mode repair (`--repair-mode`), and optionally runs bounded workload reduction (`--reduce`).
+
+### Shared Dispatcher Contract (`#21` / `#22`)
+
+`reducer.replay_cli` exposes `add_arguments(parser)` and `run_command(args) -> int` (matching `runner.rehearse_cli`) so the top-level `doom` CLI can register `doom replay` directly, and can also be run standalone as `python -m reducer.replay_cli`.
+
+### Pre-flight Validation (Before Any Cluster Work)
+
+Before creating any Kubernetes namespace or pod, `doom replay` rejects invalid or mismatched inputs with exit code `2`:
+- `--context` must be an explicit local `kind-*` context present in the kubeconfig.
+- Recipe must parse as a YAML or JSON mapping and pass `runner.replay.load_recipe()` (`schema_version == 1`, `failure_predicate == "request_dropped"`, valid timings, HTTP/1.1 `client_settings`, and request bounds).
+- `synthetic: true` recipes and all-zero synthetic digests are rejected.
+- Local Docker image (`--image`) is inspected via `docker image inspect --format '{{.Id}}'` and must exactly match `recipe.image_digest`.
+- `--repair-mode` must differ from `recipe.shutdown_mode` and validate cleanly through `load_recipe()`.
+- No Flagsmith credentials are read or injected; cleanup is strictly scoped to command-owned UID-guarded `reduce-*` namespaces.
+
+### Process Exit Codes
+
+| Exit code | Single / multi-attempt replay | Repair mode (`--repair-mode`) | Reduce-only (`--reduce`) | Pre-flight / input error |
+|---|---|---|---|---|
+| `0` | `PASS` (clean baseline, 0 drops) | `verified_repair` (3/3 original `FAIL` → 3/3 repair `PASS`) | Reduction completed (failure confirmed) | — |
+| `1` | `FAIL` (`request_dropped` reproduced) | `repair_not_verified` | Original failure not reconfirmed | — |
+| `2` | `INCONCLUSIVE` (broken baseline / missing evidence / runtime error) | `inconclusive` | `baseline_inconclusive` | Rejected before cluster work |
+
+### Machine-Readable Artifacts (`--output-dir`)
+
+Written atomically into `--output-dir`:
+- `replay-report.json` — Versioned (`schema_version: 1`) report containing target metadata (`flagsmith_credentials_used: false`), full recipe summary + preserved provenance (`reduction`, `provenance` keys from exported YAML), verdict, exit code, and every attempt's namespace, duration, baseline evidence, and rollout evidence.
+- When `--reduce` is enabled: `reduction-report.json` and `reduced-recipe.yaml` (re-validated via `load_recipe()`).
+
+### Clean-Checkout & CI Usage (6-Request Reduced Recipe)
+
+1. Build and load the pinned sample image into `kind` (records `artifacts/image-digest.json`):
+   ```bash
+   ./deploy/kind_setup.sh
+   ./deploy/build_image.sh
+   ```
+2. Stamp the committed 6-request reduced recipe template ([reduced-failing-recipe.example.yaml](fixtures/reduced-failing-recipe.example.yaml)) with your freshly built image digest (preserving its `reduction` provenance):
+   ```bash
+   .venv/bin/python -m reducer \
+     --stamp-recipe reducer/fixtures/reduced-failing-recipe.example.yaml \
+     --digest-file artifacts/image-digest.json \
+     --output-yaml artifacts/recipe-6req.yaml
+   ```
+   *(If you downloaded a packaged CI image `sample-image.tar.gz` alongside its recorded recipe, skip stamping — `doom replay` checks the digest directly.)*
+3. Reproduce the failure once on `kind` (expects exit `1` / `FAIL`):
+   ```bash
+   .venv/bin/python -m reducer.replay_cli artifacts/recipe-6req.yaml \
+     --context kind-dr-doom \
+     --image dr-doom-sample:local \
+     --output-dir artifacts/replay-single
+   ```
+4. Verify the 3×3 repair comparison (`prestop_sleep` 3/3 `FAIL` → `sleep_then_drain` 3/3 `PASS`; expects exit `0` / `verified_repair`):
+   ```bash
+   .venv/bin/python -m reducer.replay_cli artifacts/recipe-6req.yaml \
+     --context kind-dr-doom \
+     --image dr-doom-sample:local \
+     --repair-mode sleep_then_drain \
+     --output-dir artifacts/replay-repair
+   ```
+
+### Offline CI Integration Notes (`.github/workflows/runner-ci.yml`)
+
+The `offline-kind` job already creates `kind-doom-ci`, runs `bash deploy/build_image.sh` (writing `artifacts/image-digest.json`), and uploads `artifacts/ci/`. A CI replay step can run right after `runner.ci.kind_smoke` with **no Flagsmith key**:
+```bash
+python -m reducer \
+  --stamp-recipe reducer/fixtures/reduced-failing-recipe.example.yaml \
+  --digest-file artifacts/image-digest.json \
+  --output-yaml artifacts/ci/replay/recipe-6req.yaml
+
+python -m reducer.replay_cli artifacts/ci/replay/recipe-6req.yaml \
+  --context "kind-${KIND_CLUSTER_NAME}" \
+  --image "${IMAGE_NAME}" \
+  --kubeconfig "${KUBECONFIG}" \
+  --repair-mode sleep_then_drain \
+  --output-dir artifacts/ci/replay
+```
+**GitHub check conclusion note:** Exit `2` (`INCONCLUSIVE`) fails a standard `GITHUB_TOKEN` workflow step (so inconclusive evidence is **never** reported as a verified green pass). Mapping exit `2` to a GitHub Check `neutral` conclusion requires a separate `checks: write` Checks API call / GitHub App step and must be verified separately in CI.
+
+---
+
+## Bounded Reducer Rules & Budgets (`A14`, `A15`)
 
 1. **Strict simplification order:**
    - Stage 1: `fewer_requests` (mode-aware ranking: retains requests straddling `rollout_offset_ms + prestop_sleep_ms` for `prestop_sleep`, or `rollout_offset_ms` for other modes)
@@ -16,7 +99,7 @@ Bounded failure-inducing workload reducer built against Person B's replay contra
 5. **Honest labeling:** Reports `"smallest failing case found within budget"` when reduced, or exports the original recipe labeled `"not reduced"` if no smaller candidate reconfirms. Never claims a global minimum (`is_global_minimum: False`).
 6. **Only replayable candidates:** a candidate that B's `runner.replay.load_recipe` would reject (rollout not after the first request, rollout offset 0, client settings out of range) is skipped before any replay is spent, so it never shows up as a wasted INCONCLUSIVE. See `reducer.candidates.runner_replay_problem`.
 
-## B's replay call & Built-in Bridges ([runner_bridge.py](runner_bridge.py))
+## B's Replay Call & Built-in Bridges ([runner_bridge.py](runner_bridge.py))
 
 `BoundedReducer(replay_fn)` calls `replay_fn(recipe_dict, namespace)` once per replay, each in a fresh namespace. The return value may be a dict, a `ReplayOutcome`, or B's `runner.replay.ReplayResult` object (`verdict`, `reason`, `baseline`, `rollout`); B's evidence dataclasses are stored as plain JSON in the report.
 
@@ -26,10 +109,10 @@ Built-in replay adapters via `--replay-adapter`:
 - `kind` — Live `kind` cluster bridge (`kind_replay_callable`): runs B's real `runner.replay.replay`, `runner.kube_rollout.observe_rollout`, `runner.endpoints.EndpointObserver`, and `runner.sample_service.PodLogCapture` against A's pinned sample image in fresh UID-guarded `reduce-*` namespaces through the ClusterIP Service.
 - `module:callable` — Any custom B replay wrapper.
 
-## Quick Run
+## Existing Reducer Commands (Preserved)
 
 ```bash
-# 1. Generate a reproducible non-synthetic failing recipe stamped with your built image digest
+# 1. Generate a reproducible 8-request non-synthetic failing recipe stamped with your built image digest
 .venv/bin/python -m reducer \
   --generate-failing-recipe artifacts/failing-recipe.json \
   --digest-file artifacts/image-digest.json \
