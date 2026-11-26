@@ -30,6 +30,8 @@ class FakeFlagsmith:
     document: dict[str, Any]
     document_status: int = 200
     events_delay_seconds: float = 0.0
+    # Scripted (status, body) replies for POST /v1/events, consumed in order; a str body is sent raw.
+    events_responses: list[tuple[int, Any]] = field(default_factory=list)
     requests: list[Recorded] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -45,7 +47,7 @@ class FakeFlagsmith:
                     fake.requests.append(Recorded(self.command, self.path, dict(self.headers), body))
 
             def _reply(self, status: int, payload: Any) -> None:
-                data = json.dumps(payload).encode()
+                data = payload.encode() if isinstance(payload, str) else json.dumps(payload).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -61,14 +63,24 @@ class FakeFlagsmith:
 
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", 0))
-                self._record(json.loads(self.rfile.read(length) or b"null"))
-                if self.path == EVENTS_PATH and fake.events_delay_seconds:
+                body = json.loads(self.rfile.read(length) or b"null")
+                self._record(body)
+                if self.path != EVENTS_PATH:
+                    self._reply(404, {})
+                    return
+                if fake.events_delay_seconds:
                     time.sleep(fake.events_delay_seconds)  # simulate a hung events API
-                self._reply(202 if self.path == EVENTS_PATH else 404, {})
+                self._reply(*fake._next_events_reply(len(body["events"])))
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self
+
+    def _next_events_reply(self, count: int) -> tuple[int, Any]:
+        with self._lock:
+            if self.events_responses:
+                return self.events_responses.pop(0)
+        return 202, {"accepted": count, "rejected": []}  # live API shape, verified 2026-11-26
 
     def stop(self) -> None:
         self._server.shutdown()
