@@ -361,3 +361,53 @@ h1 .line > span:hover, h2:hover, .stat:hover b, .lede:hover { text-shadow: 0 0 1
 .hero::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 14%; z-index: 0; pointer-events: none;
   background: repeating-linear-gradient(180deg, rgba(255,255,255,.35) 0 2px, transparent 2px 10px); mask: linear-gradient(transparent, #000); animation: shimmer 4s ease-in-out infinite alternate; }
 
+
+/* ⚔ the drain citadel: original iron + emerald theme */
+:root { --lime: #39ff88; --pink: #d4af37; --sky: #7fd8ff; --red: #ff4d3d; --amber: #d4af37;
+  --bg: #050a08; --fg: #e9f2ec; --muted: #8fa39a; --line: #1d2b24; --card: rgba(10,22,16,.78);
+  --serif: "Cinzel", "Trajan Pro", Georgia, serif; }
+body { background: radial-gradient(ellipse at 50% -10%, #0f2a1c 0%, #050a08 60%) fixed; }
+.hero { background: radial-gradient(ellipse at 70% 40%, #1d5a38 0%, #0b1f15 45%, #050a08 85%); }
+.hero::before { display: none; }
+.hero::after { background: linear-gradient(90deg, rgba(5,10,8,.9) 0%, rgba(5,10,8,.4) 45%, transparent 70%); }
+h1, h2, .stat b, .verdict strong, .card h3, .logo, .slam span, .district b, .intro-card b, .intro-sub, .cta { font-family: var(--serif); font-style: normal; letter-spacing: .04em; }
+h1 { text-shadow: 0 2px 0 #0d1a12, 0 0 30px rgba(57,255,136,.25); }
+h1 em.neon { color: #39ff88; -webkit-text-stroke: 1px #d4af37; text-shadow: 0 0 14px #39ff88, 0 0 40px rgba(57,255,136,.6); }
+h2 { background: linear-gradient(90deg, #d4af37, #f5e6a8, #39ff88); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.marquee { background: linear-gradient(90deg, #0d1a12, #1d5a38, #0d1a12); color: #39ff88; border-top: 1px solid #d4af37; border-bottom: 1px solid #d4af37; }
+.script-sign { font-family: "Cinzel Decorative", var(--serif); color: #d4af37; font-size: clamp(30px, 5vw, 64px);
+  text-shadow: 0 0 6px #39ff88, 0 0 22px rgba(57,255,136,.7); }
+.kicker, .lede { color: #cfe7d8; }
+.stat b { color: #e9f2ec; text-shadow: 0 0 18px rgba(57,255,136,.35); }
+.stat:first-child b { color: #39ff88; }
+.wanted span.on { color: #39ff88; } @keyframes starBlink { 50% { color: #d4af37; } }
+.card, .profile { border-color: rgba(212,175,55,.35); }
+.mission { background: #d4af37; color: #050a08; }
+.stamp.pass { color: #39ff88; border-color: #39ff88; } .stamp.fail { color: var(--red); border-color: var(--red); }
+.respect { color: #39ff88; }
+.district { border-color: #d4af37; background: rgba(5,10,8,.75); transform: none; border-radius: 6px;
+  box-shadow: 0 0 0 1px #0d1a12, 0 0 0 4px rgba(212,175,55,.3), 0 0 26px rgba(57,255,136,.25); }
+.district b { color: #f5e6a8; text-shadow: 0 0 10px rgba(57,255,136,.6); font-size: clamp(22px, 3.6vw, 40px); }
+.district-welcome { color: #39ff88; text-shadow: none; }
+.district-welcome { font-size: 0; } .district-welcome::before { content: "enter"; font-size: 11px; }
+.district-why { color: #d4af37; }
+.slam.good span { background: linear-gradient(90deg, #1d5a38, #39ff88); color: #050a08; text-shadow: none; }
+.slam.meh span { background: linear-gradient(90deg, #8a6d1d, #d4af37); color: #050a08; }
+.slam.bad span { background: linear-gradient(90deg, #5a1d1d, #ff4d3d); }
+.cta { background: linear-gradient(90deg, #1d5a38, #39ff88); color: #050a08; }
+.cta:hover { background: #d4af37; }
+.intro { background: radial-gradient(circle at 50% 45%, #1d5a38 0%, #0b1f15 40%, #050a08 80%); }
+.intro-card b { color: #e9f2ec; text-shadow: 0 4px 0 #0d1a12, 0 0 40px #39ff88; }
+.intro-card b i { color: #d4af37; }
+.intro-sub { background: #d4af37; color: #050a08; transform: none; letter-spacing: .25em; }
+.intro-bar i { background: linear-gradient(90deg, #d4af37, #39ff88); }
+.mask { width: clamp(90px, 14vw, 150px); filter: drop-shadow(0 0 24px rgba(57,255,136,.45)); animation: cardDrop .9s cubic-bezier(.2,1.5,.3,1) both; }
+.mask-eyes { animation: eyes 2.4s ease-in-out infinite; }
+@keyframes eyes { 50% { fill: #b6ffd2; filter: drop-shadow(0 0 6px #39ff88); } }
+.glow { background: radial-gradient(circle, rgba(57,255,136,.14), transparent 60%); }
+.cur-dot { background: #39ff88; }
+.progress { background: #39ff88; box-shadow: 0 0 10px #39ff88; }
+.profile.electric::after, .card.electric::after { background: linear-gradient(90deg, #39ff88, #d4af37, #7fd8ff, #39ff88) 0 0 / 300% 100%; }
+.scene3d { background: radial-gradient(ellipse at 50% 0%, #1d5a38 0%, #050a08 75%); border-color: rgba(212,175,55,.3); }
+.radar { box-shadow: 0 0 0 2px #39ff88, 0 8px 24px rgba(0,0,0,.5); }
+.script-sign { transform: none; margin: 0 0 14px; animation: none; }
