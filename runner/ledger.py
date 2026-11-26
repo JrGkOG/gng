@@ -2,6 +2,8 @@
 
 from collections.abc import Iterable
 from contextlib import closing
+from dataclasses import asdict, dataclass
+import json
 from pathlib import Path
 import sqlite3
 
@@ -11,7 +13,7 @@ from runner.rollout import RolloutTiming
 from runner.workload import WorkloadPlan
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 CREATE_RUNS = """
 CREATE TABLE runs (
@@ -65,6 +67,14 @@ CREATE TABLE rollout_timings (
 """
 
 
+@dataclass(frozen=True)
+class ConversionReceipt:
+    event_id: str
+    status: str
+    attempts: int
+    last_error: str | None
+
+
 class EvidenceLedger:
     """Open short-lived connections so independent lanes can share one file."""
 
@@ -86,6 +96,8 @@ class EvidenceLedger:
             if version < 3:
                 connection.execute("ALTER TABLE requests ADD COLUMN sent_offset_ms INTEGER")
                 connection.execute("ALTER TABLE requests ADD COLUMN finished_offset_ms INTEGER")
+            if version < 4:
+                connection.execute("ALTER TABLE runs ADD COLUMN conversion_receipt TEXT")
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _connect(self) -> sqlite3.Connection:
@@ -205,6 +217,16 @@ class EvidenceLedger:
                 )
             connection.execute("UPDATE runs SET state = 'completed' WHERE run_id = ?", (run_id,))
 
+    def record_conversion(self, run_id: str, receipt: ConversionReceipt) -> None:
+        """Save the last observed publisher disposition for a completed run."""
+        with closing(self._connect()) as connection, connection:
+            updated = connection.execute(
+                "UPDATE runs SET conversion_receipt = ? WHERE run_id = ? AND state = 'completed'",
+                (json.dumps(asdict(receipt), sort_keys=True), run_id),
+            )
+            if updated.rowcount != 1:
+                raise ValueError(f"cannot record a conversion for an unfinished or unknown run: {run_id}")
+
     def read_run(self, run_id: str) -> dict:
         """Read a consistent internal snapshot for evidence consumers."""
         with closing(self._connect()) as connection, connection:
@@ -230,6 +252,9 @@ class EvidenceLedger:
             ).fetchone()
             return dict(run) | {
                 "seed": int(run["seed"]),
+                "conversion_receipt": (
+                    json.loads(run["conversion_receipt"]) if run["conversion_receipt"] else None
+                ),
                 "requests": [dict(row) for row in requests],
                 "pod_events": [dict(row) for row in pod_events],
                 "rollout_timing": dict(timing) if timing is not None else None,

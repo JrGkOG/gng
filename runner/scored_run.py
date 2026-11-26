@@ -11,10 +11,10 @@ from runner.evidence import PodObservation
 from runner.experiment import ScoredRun
 from runner.identity import LabIdentity, lab_identity
 from runner.lanes import LaneResult, run_lanes
-from runner.ledger import EvidenceLedger
+from runner.ledger import ConversionReceipt, EvidenceLedger
 from runner.profiles import ClientSettings
 from runner.rehearsal import RolloutEvidence, rehearse
-from runner.scoring import deliver_conversion, score_rehearsal
+from runner.scoring import Publisher, deliver_conversion, score_rehearsal
 from runner.traffic import open_client
 from runner.workload import PlannedRequest, WorkloadPlan
 
@@ -45,7 +45,7 @@ async def run_scored(
     assign: Callable[[LabIdentity], Awaitable[str]],
     prepare: Callable[[str, LabIdentity], AbstractAsyncContextManager[SampleTarget]],
     checkpoint: Callable[[], Awaitable[None]],
-    publish: Callable[[LabIdentity, str], Awaitable[None]],
+    publish: Publisher,
     rehearsal_deadline_seconds: float,
     client_factory: Callable[[ClientSettings], httpx.AsyncClient] = open_client,
 ) -> ScoredRun:
@@ -78,7 +78,14 @@ async def run_scored(
             server_completed_ids=service.completed_request_ids,
         )
 
-    await deliver_conversion(identity, score, publish)
+    async def publish_and_record(who: LabIdentity, event: str) -> None:
+        receipt = await publish(who, event)
+        if receipt is not None:
+            ledger.record_conversion(run_id, ConversionReceipt(
+                receipt.event_id, receipt.status, receipt.attempts, receipt.last_error,
+            ))
+
+    await deliver_conversion(identity, score, publish_and_record)
     return ScoredRun(identity, assigned, score)
 
 
@@ -117,7 +124,7 @@ async def run_scored_batch(
     assign: Callable[[LabIdentity], Awaitable[str]],
     prepare: Callable[[str, LabIdentity], AbstractAsyncContextManager[SampleTarget]],
     enabled: Callable[[], Awaitable[bool]],
-    publish: Callable[[LabIdentity, str], Awaitable[None]],
+    publish: Publisher,
     rehearsal_deadline_seconds: float,
     lane_deadline_seconds: float,
     client_factory: Callable[[ClientSettings], httpx.AsyncClient] = open_client,
