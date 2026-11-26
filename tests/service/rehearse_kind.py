@@ -88,6 +88,16 @@ def run(args: argparse.Namespace) -> dict:
     t_start = time.monotonic()
     wall_start = time.time()
 
+    # B's runner creates and deletes lane namespaces itself and fails if one already exists,
+    # so delete any namespace this rehearsal creates.
+    try:
+        core.read_namespace(ns)
+        created_namespace = False
+    except client.ApiException as exc:
+        if exc.status != 404:
+            raise
+        created_namespace = True
+
     if mode == "sdk":
         req = DeploymentRequest(run_id=run_id, namespace=ns, identity=args.identity,
                                 traits={"workload_profile": "short_api", "traffic": "simulated"},
@@ -219,12 +229,24 @@ def run(args: argparse.Namespace) -> dict:
     if mode == "sdk":
         result["policy_decision_line_seen"] = any(l.startswith("policy_decision ") for l in raw_lines)
 
-    # Cleanup this rehearsal's resources (namespace kept).
+    # Cleanup this rehearsal's resources; delete the namespace too if this run created it.
     try:
         core.delete_namespaced_pod(client_name, ns)
     except client.ApiException:
         pass
     kube.cleanup_run(ns, run_id)
+    if created_namespace:
+        kube.delete_namespace(ns)
+        gone_by = time.monotonic() + 90
+        while time.monotonic() < gone_by:
+            try:
+                core.read_namespace(ns)
+            except client.ApiException as exc:
+                if exc.status == 404:
+                    break
+                raise
+            time.sleep(1)
+    result["namespace_created_and_deleted"] = created_namespace
     return result
 
 

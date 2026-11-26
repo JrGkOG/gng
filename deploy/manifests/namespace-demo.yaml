@@ -1,0 +1,9 @@
+# Demo namespace for Dr Doom (A05). Long-lived; applied by deploy/kind_setup.sh.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+  labels:
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/namespace-role: demo
+    dr-doom.io/lane: demo

@@ -22,7 +22,7 @@
 | **A08** Bound remote fallback | Enforces `<= 2.0 s` remote timeout; subtracts remote evaluation elapsed time from `effective_prestop_sleep_seconds` on sleeping modes; preserves unhidden latency on `drain_then_exit` | `sample_service/policy.py` | `test_remote_fallback_timeout_and_sleep_accounting` |
 | **A09** One evaluation path | Lab, demo and offline all evaluate through C's SDK adapter (`flagsmith_integration.adapter.PolicyAdapter`; offline reads `FLAGSMITH_OFFLINE_ENVIRONMENT_FILE`). `OfflineFixturePolicyAdapter` is **dev/test only**: opted into with `OFFLINE_FIXTURE_PATH`, never used for `lab`, never set in pod manifests, and labelled `evaluation_source="dev_fixture_not_sdk"`. `FORCE_MODE` strictly restricted to `none` demo baseline and explicit `replay` runs (raises `ValueError` in `lab`); distinct `run_context` labels (`lab`, `demo`, `offline`, `replay`) | `sample_service/config.py`, `sample_service/policy.py` | `test_force_mode_forbidden_in_lab_context`, `test_dev_fixture_is_never_used_for_lab_runs`, `test_manifests_never_point_pods_at_the_dev_fixture` |
 | **A10** Service acceptance tests | Automated acceptance tests covering `none` drops, lifecycle ordering per arm, no-data fallback, drain budget deadline, and JSONL event reconciliation | `tests/service/test_shutdown_modes_and_keepalive.py` | `pytest tests/service -v` |
-| **A11** Laptop & lane setup | Repeatable `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh`, `lane-1`..`lane-4` + `demo` namespaces, and `KubernetesDeploymentAdapter` + `SyntheticDeploymentAdapter` | `deploy/adapter.py`, `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh` | `test_synthetic_deployment_adapter_lanes_and_rollout` |
+| **A11** Laptop & lane setup | Repeatable `deploy/kind_setup.sh` (cluster + `demo` namespace; `lane-1`..`lane-4` are created per rehearsal by B's runner, or with `CREATE_LANES=1` for manual use), `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh`, and `KubernetesDeploymentAdapter` + `SyntheticDeploymentAdapter` | `deploy/adapter.py`, `deploy/kind_setup.sh`, `deploy/kind_cleanup.sh`, `deploy/check_prereqs.sh` | `test_synthetic_deployment_adapter_lanes_and_rollout` |
 | **A12** Gate 1 demonstration | Standalone local service-half rehearsal runner executing `none` drop, live flag-flip (`prestop_sleep` -> `sleep_then_drain` with zero redeploy), and Gate 1b pooled vs non-pooled keep-alive verification | `tests/service/rehearse_local.py` | `.venv/bin/python tests/service/rehearse_local.py` |
 | **A13** Optional own-image adapter | Post-core-gate local `OwnImageContract` & Deployment/Service builder requiring explicit readiness + `SIGTERM` acknowledgment, stamped with core-coverage disclaimer (`sample_service` remains sole core regression target) | `deploy/own_image.py` | `test_own_image_optional_contract_and_disclaimer` |
 | **A14** Bounded reducer | Shrinks failing recipes in strict order (`fewer_requests` -> `lower_concurrency` -> `narrower_rollout_window`), keeping candidates only on `>= 2` of `3` fresh-namespace failures across `reduce-1..3`, capped at `5` candidates / `15` candidate replays | `reducer/candidates.py`, `reducer/engine.py`, `reducer/models.py` | `tests/reducer/test_bounded_reducer.py` |
@@ -54,8 +54,9 @@
   ```python
   from deploy import DeploymentRequest, KubernetesDeploymentAdapter
 
-  adapter = KubernetesDeploymentAdapter()
-  adapter.ensure_lanes()  # creates lane-1..4
+  adapter = KubernetesDeploymentAdapter()  # env_file=".env": deploy() creates the Flagsmith Secret for lab/demo
+  # Do NOT call adapter.ensure_lanes() with B's runner: runner.namespace.rehearsal_namespace creates a
+  # fresh lane-N per rehearsal and fails with 409 if it already exists. deploy() works in that namespace.
   target = adapter.deploy(
       DeploymentRequest(
           run_id="run-001",
@@ -106,6 +107,13 @@
 - Every candidate is checked against the rules of B's `load_recipe` before a replay is spent (1..10,000 unique requests, rollout offset > 0 and after the first request, `1 <= concurrency <= max_connections`, `0 <= max_keepalive_connections <= max_connections`). Verified on 26 Nov: all 16 replays of the fixture search and the exported recipe load in B's real `load_recipe` from `gk/4-runner-evidence`.
 - The reducer only lowers `concurrency`. `max_connections` and `max_keepalive_connections` are the frozen keep-alive policy (C1) and never change.
 
+### 3.2c A → CI (`.github/workflows/runner-ci.yml` on main, issue #8)
+
+- **Image-build entry point:** `bash deploy/build_image.sh`, run from the repo root after the kind cluster exists. Inputs: `IMAGE_NAME` (default `dr-doom-sample:local`), `KIND_CLUSTER_NAME` (default `dr-doom`; CI uses `doom-ci`), `SKIP_KIND_LOAD=1` to build without loading, `DIGEST_OUT` (default `artifacts/image-digest.json`). It builds `sample_service/Dockerfile` with the repo root as context; `sample_service/Dockerfile.dockerignore` (BuildKit) limits the context to `sample_service/` and `flagsmith_integration/`.
+- **Python tests in CI:** `runner/ci/python-tests.sh` installs pytest but not pytest-asyncio. A's `tests/service/conftest.py` and `tests/reducer/conftest.py` run `async def` tests with `asyncio.run` when the plugin is missing, so no CI change is needed.
+- **Dependencies:** `deploy/requirements.txt` pins `kubernetes==34.1.0`, the same as `runner/requirements.txt`, so CI can install both together.
+- **Verified on 26 Nov** by merging this branch into a throwaway copy of main (`df93e2f`): `runner/ci/python-tests.sh` in a fresh venv passed (B's 44 runner tests + A's 37), and `python -m runner.ci.kind_smoke --lanes 1` against A's image on local kind passed (37/37 probes through the ClusterIP Service, all matched in A's evidence, guardrail 7.1 s).
+
 ### 3.3 A → D (`@JSSriJayaram`, Jayaram — Root `Makefile`, API & Docs)
 
 - **Root `Makefile` snippet to wire `make image` (D owns root `Makefile`):**
@@ -145,7 +153,7 @@ make check
 # 6. Build sample_service image locally & load into kind (records artifacts/image-digest.json)
 ./deploy/build_image.sh
 
-# 7. Create kind cluster + lane-1..4 + demo namespaces
+# 7. Create kind cluster + demo namespace (lanes are created per rehearsal; CREATE_LANES=1 for manual use)
 ./deploy/kind_setup.sh
 
 # 8. Gate 1 service-half rehearsal on kind (one mode per lane; run lanes in parallel)

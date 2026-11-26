@@ -2,7 +2,7 @@
 
 Owner: **Person A — Praneeth (`@PraneethUday`)**
 
-Kubernetes manifests, local `kind` cluster & `lane-1..4` orchestration, runtime Flagsmith Secret injection, local Docker image builder (`kind load docker-image`), A → B deployment adapter, and optional user-image adapter (`A01`, `A05`, `A11`, `A12`, `A13`).
+Kubernetes manifests, local `kind` cluster setup (lane namespaces are created per rehearsal by B's runner), runtime Flagsmith Secret injection, local Docker image builder (`kind load docker-image`), A → B deployment adapter, and optional user-image adapter (`A01`, `A05`, `A11`, `A12`, `A13`).
 
 See [PERSON_A_COMPLETE_GUIDE.md](PERSON_A_COMPLETE_GUIDE.md) for the complete reference, contracts, and Gate 1 / Gate 1b commands.
 

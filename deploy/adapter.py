@@ -202,7 +202,12 @@ class KubernetesDeploymentAdapter:
         return body
 
     def ensure_lanes(self, lanes: tuple[str, ...] = SCORED_LANES) -> list[str]:
-        """Ensure isolated namespaces exist for lane-1 through lane-4 (A11)."""
+        """Ensure namespaces exist for lane-1 through lane-4 (A11). Manual use only.
+
+        Do NOT call this before B's runner: `runner.namespace.rehearsal_namespace` creates a fresh
+        lane-N per rehearsal, deletes it afterwards, and fails with 409 if it already exists.
+        `deploy()` creates the namespace (and the Flagsmith Secret) itself when needed.
+        """
         for lane in lanes:
             self.ensure_namespace(lane, lane_role="scored")
         return list(lanes)

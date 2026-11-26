@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Repeatable cleanup for Dr Doom kind lanes or full local cluster teardown (A11).
 # Usage:
-#   deploy/kind_cleanup.sh              # cleans resources inside lane-1..4 & demo (keeps cluster)
+#   deploy/kind_cleanup.sh              # cleans Dr Doom resources inside lane-1..4 (if present) & demo (keeps cluster)
 #   deploy/kind_cleanup.sh --all        # deletes the entire kind cluster
 #   deploy/kind_cleanup.sh lane-2       # cleans a single namespace
 set -euo pipefail
