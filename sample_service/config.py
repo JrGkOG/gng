@@ -230,11 +230,9 @@ class ServiceConfig:
             force_mode=(env.get("FORCE_MODE") or None),
             force_prestop_sleep_seconds=float(raw_force_sleep) if raw_force_sleep else None,
             force_drain_timeout_seconds=float(raw_force_drain) if raw_force_drain else None,
-            offline_fixture_path=(
-                env.get("OFFLINE_FIXTURE_PATH")
-                or env.get("FLAGSMITH_OFFLINE_ENVIRONMENT_FILE")
-                or None
-            ),
+            # DEV/TEST ONLY simple-JSON fixture. Real offline runs set FLAGSMITH_OFFLINE_ENVIRONMENT_FILE,
+            # which C's SDK adapter reads directly; it is deliberately NOT mapped here (A09).
+            offline_fixture_path=(env.get("OFFLINE_FIXTURE_PATH") or None),
             policy_adapter_module=(env.get("POLICY_ADAPTER_MODULE") or None),
             allow_remote_fallback=_parse_bool(env.get("ALLOW_REMOTE_FALLBACK"), default=False),
             remote_fallback_timeout_seconds=(

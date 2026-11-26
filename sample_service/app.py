@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
+import sys
 import time
 import uuid
 from typing import Any
@@ -243,29 +245,37 @@ class SampleServiceController:
                 in_flight_count=self.in_flight_count,
             )
 
+    def _emit_decision(self, decision: PolicyDecision, **extra: Any) -> None:
+        """Log the applied shutdown decision once (A07). B compares `variant` (assigned arm)
+        with `applied_mode` to flag and exclude mismatched rehearsals."""
+        self.evidence.emit(
+            "shutdown_mode_applied",
+            applied_mode=decision.mode.value,
+            variant=decision.variant,
+            experiment_id=decision.experiment_id,
+            prestop_sleep_seconds=decision.prestop_sleep_seconds,
+            effective_prestop_sleep_seconds=decision.effective_prestop_sleep_seconds,
+            drain_timeout_seconds=decision.drain_timeout_seconds,
+            evaluation_source=decision.evaluation_source,
+            cache_revision=decision.cache_revision,
+            exposure_status=decision.exposure_status,
+            evaluation_duration_ms=decision.evaluation_duration_ms,
+            remote_fallback_used=decision.remote_fallback_used,
+            remote_fallback_duration_ms=decision.remote_fallback_duration_ms,
+            raw_mode=decision.raw_mode,
+            clamped=decision.clamped,
+            clamp_notes=list(decision.clamp_notes),
+            fallback_reason=decision.fallback_reason,
+            **extra,
+        )
+
     async def handle_prestop(self, request: web.Request) -> web.Response:
         """Kubernetes HTTP preStop hook: evaluates Flagsmith policy at shutdown time (A02, A03)."""
         async with self._prestop_lock:
             self.evidence.emit("prestop_received", in_flight_count=self.in_flight_count)
             if self.decision is None:
                 self.decision = await self.evaluator.evaluate()
-                self.evidence.emit(
-                    "shutdown_mode_applied",
-                    applied_mode=self.decision.mode.value,
-                    prestop_sleep_seconds=self.decision.prestop_sleep_seconds,
-                    effective_prestop_sleep_seconds=self.decision.effective_prestop_sleep_seconds,
-                    drain_timeout_seconds=self.decision.drain_timeout_seconds,
-                    evaluation_source=self.decision.evaluation_source,
-                    cache_revision=self.decision.cache_revision,
-                    exposure_status=self.decision.exposure_status,
-                    evaluation_duration_ms=self.decision.evaluation_duration_ms,
-                    remote_fallback_used=self.decision.remote_fallback_used,
-                    remote_fallback_duration_ms=self.decision.remote_fallback_duration_ms,
-                    raw_mode=self.decision.raw_mode,
-                    clamped=self.decision.clamped,
-                    clamp_notes=list(self.decision.clamp_notes),
-                    fallback_reason=self.decision.fallback_reason,
-                )
+                self._emit_decision(self.decision)
 
             decision = self.decision
             # A02: Only prestop_sleep and sleep_then_drain sleep during preStop.
@@ -369,24 +379,7 @@ class SampleServiceController:
         if self.decision is None:
             # Defensive fallback if SIGTERM arrived without preStop (e.g., local process kill).
             self.decision = await self.evaluator.evaluate()
-            self.evidence.emit(
-                "shutdown_mode_applied",
-                applied_mode=self.decision.mode.value,
-                prestop_sleep_seconds=self.decision.prestop_sleep_seconds,
-                effective_prestop_sleep_seconds=self.decision.effective_prestop_sleep_seconds,
-                drain_timeout_seconds=self.decision.drain_timeout_seconds,
-                evaluation_source=self.decision.evaluation_source,
-                cache_revision=self.decision.cache_revision,
-                exposure_status=self.decision.exposure_status,
-                evaluation_duration_ms=self.decision.evaluation_duration_ms,
-                remote_fallback_used=self.decision.remote_fallback_used,
-                remote_fallback_duration_ms=self.decision.remote_fallback_duration_ms,
-                raw_mode=self.decision.raw_mode,
-                clamped=self.decision.clamped,
-                clamp_notes=list(self.decision.clamp_notes),
-                fallback_reason=self.decision.fallback_reason,
-                evaluated_on_sigterm_fallback=True,
-            )
+            self._emit_decision(self.decision, evaluated_on_sigterm_fallback=True)
 
         decision = self.decision
         self.evidence.emit(
@@ -555,6 +548,9 @@ class SampleServiceController:
 
 
 def main() -> None:
+    # C's adapter logs every decision as one `policy_decision {json}` line at INFO level.
+    # Python drops INFO by default, so route it to stderr; stdout stays pure JSONL evidence.
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
     config = ServiceConfig.from_env()
     controller = SampleServiceController(config)
     exit_code = asyncio.run(controller.run_forever())

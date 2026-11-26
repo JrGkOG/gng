@@ -162,3 +162,71 @@ def test_own_image_optional_contract_and_disclaimer() -> None:
 
     with pytest.raises(ValueError, match="SIGTERM"):
         OwnImageContract(image="bad:dev", handles_sigterm=False).validate()
+
+
+# --- Evidence hand-off to B: follow logs live, fixture matches the real format ---
+
+import json  # noqa: E402
+
+from deploy.adapter import KubernetesDeploymentAdapter  # noqa: E402
+from sample_service.evidence import parse_evidence_jsonl  # noqa: E402
+
+POD_LOG_FIXTURE = Path(__file__).resolve().parents[2] / "sample_service" / "fixtures" / "pod-log.example.jsonl"
+
+
+def test_follow_pod_evidence_streams_only_evidence_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = POD_LOG_FIXTURE.read_text(encoding="utf-8").splitlines()
+    streamed = ["policy_decision {\"mode\": \"drain_then_exit\"}", *lines[:3], "not json", lines[-1].encode()]
+    seen_kwargs: dict[str, Any] = {}
+
+    class FakeWatch:
+        def stream(self, func: Any, **kwargs: Any):
+            seen_kwargs.update(kwargs)
+            yield from streamed
+
+    class FakeCoreV1:
+        def read_namespaced_pod_log(self, **kwargs: Any) -> str:  # passed to Watch.stream, never called here
+            raise AssertionError("must be streamed, not read once")
+
+    monkeypatch.setattr("kubernetes.watch.Watch", FakeWatch)
+    adapter = KubernetesDeploymentAdapter(core_v1=FakeCoreV1(), apps_v1=object(), env_file=None)
+    records = list(adapter.follow_pod_evidence("lane-1", "sample-example-001-abc"))
+
+    assert seen_kwargs["follow"] is True
+    assert seen_kwargs["container"] == "sample-service"
+    assert [r["event"] for r in records] == [
+        json.loads(lines[0])["event"],
+        json.loads(lines[1])["event"],
+        json.loads(lines[2])["event"],
+        "process_exiting",
+    ]
+
+
+def test_manifests_never_point_pods_at_the_dev_fixture() -> None:
+    req = DeploymentRequest(
+        run_id="off-001",
+        namespace="lane-1",
+        identity="sim-short_api-off-001",
+        traits={"workload_profile": "short_api", "traffic": "simulated"},
+        run_context="offline",
+        inject_flagsmith_secret=False,
+    )
+    env = build_deployment_manifest(req, offline_configmap_name="offline-policy-off-001")["spec"]["template"]["spec"][
+        "containers"
+    ][0]["env"]
+    names = {e["name"] for e in env}
+    assert "FLAGSMITH_OFFLINE_ENVIRONMENT_FILE" in names
+    assert "OFFLINE_FIXTURE_PATH" not in names
+
+
+def test_pod_log_fixture_has_the_fields_b_reconciles() -> None:
+    records = parse_evidence_jsonl(POD_LOG_FIXTURE.read_text(encoding="utf-8"))
+    events = [r["event"] for r in records]
+    for needed in ("request_accepted", "request_completed", "shutdown_mode_applied", "sigterm_received", "process_exiting"):
+        assert needed in events
+    applied = next(r for r in records if r["event"] == "shutdown_mode_applied")
+    for key in ("pod_uid", "identity", "applied_mode", "variant", "experiment_id", "evaluation_source", "fallback_reason"):
+        assert key in applied
+    completed_ids = {r["request_id"] for r in records if r["event"] == "request_completed"}
+    accepted_ids = {r["request_id"] for r in records if r["event"] == "request_accepted"}
+    assert completed_ids == accepted_ids

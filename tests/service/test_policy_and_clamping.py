@@ -290,3 +290,70 @@ async def test_deepak_pr6_policy_adapter_bridge_and_bounded_close() -> None:
     await evaluator.close(timeout_seconds=2.0)
     assert c_adapter.closed_timeouts == [2.0]
 
+
+
+# --- Adapter loading: one real evaluation path (A09) and honest fallback reasons (A07) ---
+
+import sys  # noqa: E402
+import types  # noqa: E402
+
+from sample_service.policy import DEV_FIXTURE_SOURCE, load_policy_adapter  # noqa: E402
+
+
+def _write_dev_fixture(tmp_path: Path) -> Path:
+    path = tmp_path / "dev.json"
+    path.write_text(json.dumps({"defaults": {"shutdown_mode": "sleep_then_drain"}}), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def no_c_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate an environment where C's flagsmith_integration.adapter is not installed."""
+    monkeypatch.setitem(sys.modules, "flagsmith_integration.adapter", None)
+
+
+@pytest.mark.asyncio
+async def test_dev_fixture_is_labelled_and_never_passes_as_sdk(tmp_path: Path, no_c_adapter: None) -> None:
+    cfg = ServiceConfig(run_context=RunContext.OFFLINE, offline_fixture_path=str(_write_dev_fixture(tmp_path)))
+    decision = await BoundedPolicyEvaluator(cfg, adapter=load_policy_adapter(cfg)).evaluate()
+    assert decision.mode == ShutdownMode.SLEEP_THEN_DRAIN
+    assert decision.evaluation_source == DEV_FIXTURE_SOURCE
+    assert decision.exposure_status == "not_tracked_dev_fixture"
+
+
+@pytest.mark.asyncio
+async def test_dev_fixture_is_never_used_for_lab_runs(tmp_path: Path, no_c_adapter: None) -> None:
+    cfg = ServiceConfig(run_context=RunContext.LAB, offline_fixture_path=str(_write_dev_fixture(tmp_path)))
+    assert load_policy_adapter(cfg) is None
+    decision = await BoundedPolicyEvaluator(cfg, adapter=None).evaluate()
+    assert decision.mode == ShutdownMode.PRESTOP_SLEEP
+    assert decision.fallback_reason == "no_policy_adapter_configured"
+
+
+def test_flagsmith_offline_file_is_not_read_by_the_dev_adapter() -> None:
+    """FLAGSMITH_OFFLINE_ENVIRONMENT_FILE is C's SDK input; A's dev adapter must not parse it."""
+    cfg = ServiceConfig.from_env({"FLAGSMITH_OFFLINE_ENVIRONMENT_FILE": "/etc/dr-doom/offline-policy.json"})
+    assert cfg.offline_fixture_path is None
+
+
+@pytest.mark.asyncio
+async def test_missing_sdk_dependency_is_named_in_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C's module present but the flagsmith SDK missing must not look like 'nothing configured'."""
+    fake_pkg = types.ModuleType("flagsmith_integration")
+    fake_pkg.__path__ = []  # mark as a package
+    monkeypatch.setitem(sys.modules, "flagsmith_integration", fake_pkg)
+    monkeypatch.delitem(sys.modules, "flagsmith_integration.adapter", raising=False)
+
+    real_import = __import__("importlib").import_module
+
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "flagsmith_integration.adapter":
+            raise ModuleNotFoundError("No module named 'flagsmith'", name="flagsmith")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("sample_service.policy.importlib.import_module", fake_import)
+    cfg = ServiceConfig(run_context=RunContext.LAB)
+    decision = await BoundedPolicyEvaluator(cfg, adapter=load_policy_adapter(cfg)).evaluate()
+    assert decision.mode == ShutdownMode.PRESTOP_SLEEP
+    assert decision.evaluation_source == "fallback_unavailable_data"
+    assert decision.fallback_reason == "c_adapter_dependency_missing:flagsmith"

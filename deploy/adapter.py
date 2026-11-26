@@ -8,7 +8,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from deploy.constants import (
     DEFAULT_IMAGE_TAG,
@@ -138,6 +138,21 @@ class RolloutPatchResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _parse_evidence_line(line: Any) -> dict[str, Any] | None:
+    """Parse one sample_service JSONL evidence line; None for anything else."""
+    text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+    text = text.strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        record = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(record, dict) and "event" in record and "pod_uid" in record:
+        return record
+    return None
 
 
 def _pod_is_ready(pod: Any) -> bool:
@@ -358,7 +373,39 @@ class KubernetesDeploymentAdapter:
         )
 
     def get_pod_logs(self, namespace: str, pod_name: str) -> str:
+        """One-shot read. Only works while the pod still exists; use follow_pod_evidence for old pods."""
         return str(self.core_v1.read_namespaced_pod_log(name=pod_name, namespace=namespace))
+
+    def pod_names_by_uid(self, namespace: str, run_id: str) -> dict[str, str]:
+        """Map pod UID -> pod name for a run (log APIs take names; the contract hands out UIDs)."""
+        selector = f"dr-doom.io/run-id={run_id}"
+        pods = self.core_v1.list_namespaced_pod(namespace=namespace, label_selector=selector).items
+        return {p.metadata.uid: p.metadata.name for p in pods if p.metadata and p.metadata.uid}
+
+    def follow_pod_evidence(self, namespace: str, pod_name: str) -> Iterator[dict[str, Any]]:
+        """Yield the pod's JSONL evidence records as they are written, until the container exits.
+
+        Start following as soon as the pod is Ready and keep the stream open through shutdown.
+        When Kubernetes deletes an old pod after a rollout its logs are gone: a later
+        `get_pod_logs` returns 404, so the shutdown evidence (shutdown_mode_applied,
+        request_completed, process_exiting) is lost unless it was followed live.
+
+        Blocking: from async code run it in a thread (e.g. `asyncio.to_thread` over a consumer).
+        Non-JSON lines (such as C's `policy_decision ...` lines on stderr) are skipped.
+        """
+        from kubernetes import watch
+
+        stream = watch.Watch().stream(
+            self.core_v1.read_namespaced_pod_log,
+            name=pod_name,
+            namespace=namespace,
+            container="sample-service",
+            follow=True,
+        )
+        for line in stream:
+            record = _parse_evidence_line(line)
+            if record is not None:
+                yield record
 
     def cleanup_run(self, namespace: str, run_id: str) -> None:
         """Delete Deployment, Service, and any offline ConfigMap for a completed run."""

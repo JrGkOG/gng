@@ -30,7 +30,7 @@
     {
       "verdict": "FAIL",
       "reason": "failure_predicate_matched",
-      "namespace": "reduce-1-init-01-2ed4c4",
+      "namespace": "reduce-1-init-01-78076d",
       "lane": "reduce-1",
       "duration_seconds": 0.0,
       "baseline": {
@@ -65,7 +65,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-1-c1-r1-02-2ed4c4",
+          "namespace": "reduce-1-c1-r1-02-78076d",
           "lane": "reduce-1",
           "duration_seconds": 0.0,
           "baseline": {
@@ -85,7 +85,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-2-c1-r2-03-2ed4c4",
+          "namespace": "reduce-2-c1-r2-03-78076d",
           "lane": "reduce-2",
           "duration_seconds": 0.0,
           "baseline": {
@@ -105,7 +105,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-3-c1-r3-04-2ed4c4",
+          "namespace": "reduce-3-c1-r3-04-78076d",
           "lane": "reduce-3",
           "duration_seconds": 0.0,
           "baseline": {
@@ -136,7 +136,7 @@
         "client_settings": {
           "http_version": "1.1",
           "concurrency": 4,
-          "max_connections": 4,
+          "max_connections": 8,
           "max_keepalive_connections": 4,
           "timeout_ms": 35000
         },
@@ -182,7 +182,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-1-c2-r1-05-2ed4c4",
+          "namespace": "reduce-1-c2-r1-05-78076d",
           "lane": "reduce-1",
           "duration_seconds": 0.0,
           "baseline": {
@@ -202,7 +202,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-2-c2-r2-06-2ed4c4",
+          "namespace": "reduce-2-c2-r2-06-78076d",
           "lane": "reduce-2",
           "duration_seconds": 0.0,
           "baseline": {
@@ -222,7 +222,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-3-c2-r3-07-2ed4c4",
+          "namespace": "reduce-3-c2-r3-07-78076d",
           "lane": "reduce-3",
           "duration_seconds": 0.0,
           "baseline": {
@@ -253,7 +253,7 @@
         "client_settings": {
           "http_version": "1.1",
           "concurrency": 2,
-          "max_connections": 2,
+          "max_connections": 8,
           "max_keepalive_connections": 4,
           "timeout_ms": 35000
         },
@@ -289,7 +289,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-1-c3-r1-08-2ed4c4",
+          "namespace": "reduce-1-c3-r1-08-78076d",
           "lane": "reduce-1",
           "duration_seconds": 0.0,
           "baseline": {
@@ -309,7 +309,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-2-c3-r2-09-2ed4c4",
+          "namespace": "reduce-2-c3-r2-09-78076d",
           "lane": "reduce-2",
           "duration_seconds": 0.0,
           "baseline": {
@@ -329,7 +329,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-3-c3-r3-10-2ed4c4",
+          "namespace": "reduce-3-c3-r3-10-78076d",
           "lane": "reduce-3",
           "duration_seconds": 0.0,
           "baseline": {
@@ -360,7 +360,7 @@
         "client_settings": {
           "http_version": "1.1",
           "concurrency": 1,
-          "max_connections": 1,
+          "max_connections": 8,
           "max_keepalive_connections": 4,
           "timeout_ms": 35000
         },
@@ -391,7 +391,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-1-c4-r1-11-2ed4c4",
+          "namespace": "reduce-1-c4-r1-11-78076d",
           "lane": "reduce-1",
           "duration_seconds": 0.0,
           "baseline": {
@@ -411,7 +411,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-2-c4-r2-12-2ed4c4",
+          "namespace": "reduce-2-c4-r2-12-78076d",
           "lane": "reduce-2",
           "duration_seconds": 0.0,
           "baseline": {
@@ -431,7 +431,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-3-c4-r3-13-2ed4c4",
+          "namespace": "reduce-3-c4-r3-13-78076d",
           "lane": "reduce-3",
           "duration_seconds": 0.0,
           "baseline": {
@@ -462,7 +462,7 @@
         "client_settings": {
           "http_version": "1.1",
           "concurrency": 1,
-          "max_connections": 1,
+          "max_connections": 8,
           "max_keepalive_connections": 4,
           "timeout_ms": 35000
         },
@@ -493,7 +493,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-1-c5-r1-14-2ed4c4",
+          "namespace": "reduce-1-c5-r1-14-78076d",
           "lane": "reduce-1",
           "duration_seconds": 0.0,
           "baseline": {
@@ -513,7 +513,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-2-c5-r2-15-2ed4c4",
+          "namespace": "reduce-2-c5-r2-15-78076d",
           "lane": "reduce-2",
           "duration_seconds": 0.0,
           "baseline": {
@@ -533,7 +533,7 @@
         {
           "verdict": "FAIL",
           "reason": "failure_predicate_matched",
-          "namespace": "reduce-3-c5-r3-16-2ed4c4",
+          "namespace": "reduce-3-c5-r3-16-78076d",
           "lane": "reduce-3",
           "duration_seconds": 0.0,
           "baseline": {
@@ -564,7 +564,7 @@
         "client_settings": {
           "http_version": "1.1",
           "concurrency": 1,
-          "max_connections": 1,
+          "max_connections": 8,
           "max_keepalive_connections": 4,
           "timeout_ms": 35000
         },
@@ -655,7 +655,7 @@
     "client_settings": {
       "http_version": "1.1",
       "concurrency": 1,
-      "max_connections": 1,
+      "max_connections": 8,
       "max_keepalive_connections": 4,
       "timeout_ms": 35000
     },

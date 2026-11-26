@@ -125,10 +125,11 @@ def build_deployment_manifest(
     volumes: list[dict[str, Any]] = []
     volume_mounts: list[dict[str, Any]] = []
     if offline_configmap_name:
+        # The ConfigMap holds a Flagsmith environment document, read by C's SDK adapter (A09).
+        # OFFLINE_FIXTURE_PATH (A's dev-only JSON adapter) is never set in pods.
         env_vars.append(
             {"name": "FLAGSMITH_OFFLINE_ENVIRONMENT_FILE", "value": "/etc/dr-doom/offline-policy.json"}
         )
-        env_vars.append({"name": "OFFLINE_FIXTURE_PATH", "value": "/etc/dr-doom/offline-policy.json"})
         volumes.append(
             {
                 "name": "offline-policy",

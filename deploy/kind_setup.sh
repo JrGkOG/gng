@@ -30,15 +30,24 @@ echo "[deploy/kind_setup] Applying isolated lane namespaces (lane-1..4, demo)...
 kubectl apply -f "$ROOT_DIR/deploy/manifests/namespace-lanes.yaml"
 
 if [[ "$INJECT_SECRETS" == "1" && -f "$ENV_FILE" ]]; then
+  # The key only ever travels through pipes, shell variables and a private temp file, never as
+  # a command-line argument (arguments are visible to every local user via `ps`).
   FLAGSMITH_KEY="$(
-    grep -E '^[[:space:]]*FLAGSMITH_ENVIRONMENT_KEY=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" | xargs || true
+    grep -E '^[[:space:]]*FLAGSMITH_ENVIRONMENT_KEY=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true
   )"
+  FLAGSMITH_KEY="${FLAGSMITH_KEY#"${FLAGSMITH_KEY%%[![:space:]]*}"}" # trim leading whitespace (bash builtin)
+  FLAGSMITH_KEY="${FLAGSMITH_KEY%"${FLAGSMITH_KEY##*[![:space:]]}"}" # trim trailing whitespace (bash builtin)
   if [[ -n "$FLAGSMITH_KEY" ]]; then
+    KEY_FILE="$(mktemp)"
+    trap 'rm -f "$KEY_FILE"' EXIT
+    chmod 600 "$KEY_FILE"
+    printf 'FLAGSMITH_ENVIRONMENT_KEY=%s\n' "$FLAGSMITH_KEY" >"$KEY_FILE" # printf is a builtin: no process args
     for ns in lane-1 lane-2 lane-3 lane-4 demo; do
       kubectl -n "$ns" create secret generic "$SECRET_NAME" \
-        --from-literal="FLAGSMITH_ENVIRONMENT_KEY=${FLAGSMITH_KEY}" \
+        --from-env-file="$KEY_FILE" \
         --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     done
+    rm -f "$KEY_FILE"
     echo "[deploy/kind_setup] Runtime Flagsmith Secret '$SECRET_NAME' injected into lane-1..4 and demo (key redacted)."
   else
     echo "[deploy/kind_setup] No FLAGSMITH_ENVIRONMENT_KEY in $ENV_FILE; running without live Secret (offline/CI safe)."

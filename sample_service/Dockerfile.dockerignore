@@ -1,0 +1,13 @@
+# Build-context allowlist for sample_service/Dockerfile (BuildKit reads <Dockerfile>.dockerignore).
+# The build runs from the repo root, so without this the whole repo, including the git-ignored
+# .env holding the Flagsmith key, .venv and .git, would be sent to the Docker daemon.
+# Only the two folders the Dockerfile copies are allowed in.
+*
+!sample_service/
+!flagsmith_integration/
+
+# Never send local secrets or caches, even from inside the allowed folders.
+**/.env
+**/.env.*
+**/__pycache__
+**/*.py[cod]

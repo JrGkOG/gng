@@ -167,11 +167,25 @@ class CPolicyAdapterBridge:
                 close_fn()
 
 
-class OfflineFixturePolicyAdapter:
-    """Evaluates shutdown policy from an offline JSON fixture when `flagsmith_integration` is not loaded (A09).
+DEV_FIXTURE_SOURCE = "dev_fixture_not_sdk"
+DEV_FIXTURE_EXPOSURE = "not_tracked_dev_fixture"
 
-    Re-reads the JSON file on every evaluation call so that a refreshed offline fixture
-    immediately takes effect on the very next rollout (A03).
+
+class OfflineFixturePolicyAdapter:
+    """DEV/TEST ONLY: evaluates shutdown policy from a simple JSON file, without the Flagsmith SDK.
+
+    This is NOT the A09 evaluation path. Real offline runs (`make demo-offline`) go through
+    Deepak's SDK adapter (`flagsmith_integration.adapter.PolicyAdapter`, offline mode via
+    `FLAGSMITH_OFFLINE_ENVIRONMENT_FILE`). This adapter exists so A's lifecycle tests and
+    `tests/service/rehearse_local.py` can run without the SDK installed.
+
+    - Used only when `OFFLINE_FIXTURE_PATH` is set explicitly and C's adapter is not installed.
+    - Never used for `lab` runs (see `load_policy_adapter`).
+    - Every decision is labelled `evaluation_source="dev_fixture_not_sdk"` so it can never be
+      mistaken for an SDK result.
+
+    Re-reads the JSON file on every evaluation call so that an edited fixture takes effect on the
+    very next shutdown (A03).
     """
 
     def __init__(self, fixture_path: str | Path) -> None:
@@ -246,16 +260,13 @@ class OfflineFixturePolicyAdapter:
                 defaults.get("drain_timeout_seconds", DEFAULT_DRAIN_TIMEOUT_SECONDS),
             ),
         )
-        synthetic = bool(raw.get("synthetic", False))
-        source = "flagsmith_offline_synthetic_fixture" if synthetic else "offline"
-
         return PolicyResult(
             mode=mode,
             prestop_sleep_seconds=sleep_s,
             drain_timeout_seconds=drain_s,
-            evaluation_source=source,
+            evaluation_source=DEV_FIXTURE_SOURCE,
             cache_revision=revision,
-            exposure_status="not_tracked_offline",
+            exposure_status=DEV_FIXTURE_EXPOSURE,
             available=True,
         )
 
@@ -284,20 +295,43 @@ def load_policy_adapter(config: ServiceConfig) -> Any:
             return _wrap_candidate_adapter(instance)
         return _wrap_candidate_adapter(target)
 
-    # 2. Auto-discover Person C's `flagsmith_integration.adapter.PolicyAdapter.from_env()` (PR #6) when installed!
+    # 2. Person C's `flagsmith_integration.adapter.PolicyAdapter.from_env()` (PR #6). It reads
+    #    FLAGSMITH_OFFLINE_ENVIRONMENT_FILE or FLAGSMITH_ENVIRONMENT_KEY itself.
+    load_problem: str | None = None
     try:
         c_mod = importlib.import_module("flagsmith_integration.adapter")
         c_cls = getattr(c_mod, "PolicyAdapter", None)
         if c_cls is not None and hasattr(c_cls, "from_env"):
             return _wrap_candidate_adapter(c_cls.from_env())
-    except ModuleNotFoundError:
-        pass
+        load_problem = "c_adapter_missing_policyadapter_from_env"
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"flagsmith_integration", "flagsmith_integration.adapter"}:
+            # C's module is present but a dependency (e.g. the flagsmith SDK) is not installed.
+            load_problem = f"c_adapter_dependency_missing:{exc.name}"
 
-    # 3. Standalone offline JSON fixture path (when running without flagsmith SDK installed).
-    if config.offline_fixture_path:
+    # 3. DEV/TEST ONLY JSON fixture, opted into with OFFLINE_FIXTURE_PATH. Never for lab runs.
+    if config.offline_fixture_path and config.run_context != RunContext.LAB:
         return OfflineFixturePolicyAdapter(config.offline_fixture_path)
 
+    if load_problem:
+        return UnavailablePolicyAdapter(load_problem)
     return None
+
+
+class UnavailablePolicyAdapter:
+    """Stands in when C's adapter could not be loaded, so the fallback evidence says why (A07)."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+
+    def evaluate_shutdown_policy(self, identity: str, traits: Mapping[str, str]) -> PolicyResult:
+        return PolicyResult(
+            mode=None,
+            evaluation_source="adapter_unavailable",
+            exposure_status="not_evaluated",
+            available=False,
+            error=self.reason,
+        )
 
 
 async def _invoke_adapter(adapter: Any, identity: str, traits: Mapping[str, str]) -> PolicyResult:

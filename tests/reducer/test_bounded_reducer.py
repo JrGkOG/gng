@@ -186,3 +186,97 @@ async def test_verify_repair_against_winner_red_to_green() -> None:
     assert verification["verified_repair"] is True
     assert verification["loser_fail_count"] >= 2
     assert verification["winner_pass_count"] == 3
+
+
+# --- Compatibility with B's real replay call (runner/replay.py on gk/4-runner-evidence) ---
+
+from dataclasses import dataclass  # noqa: E402
+from enum import StrEnum  # noqa: E402
+
+from reducer.candidates import generate_next_candidate, runner_replay_problem  # noqa: E402
+from reducer.models import ReplayVerdict  # noqa: E402
+
+
+class _RunnerVerdict(StrEnum):
+    """Same shape as B's `runner.replay.ReplayVerdict`."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    INCONCLUSIVE = "INCONCLUSIVE"
+
+
+@dataclass(frozen=True)
+class _RunnerEvidence:
+    request_ids: tuple[str, ...]
+    outcome: _RunnerVerdict
+
+
+@dataclass(frozen=True)
+class _RunnerReplayResult:
+    """Same shape as B's `runner.replay.ReplayResult`: an object, not a dict."""
+
+    verdict: _RunnerVerdict
+    reason: str
+    baseline: _RunnerEvidence | None
+    rollout: _RunnerEvidence | None
+
+
+@pytest.mark.asyncio
+async def test_reducer_accepts_runner_replay_result_objects() -> None:
+    """B's replay returns a dataclass; the reducer must read its verdict instead of marking it INCONCLUSIVE."""
+    synthetic = SyntheticReplayCallable()
+
+    def runner_shaped_replay(recipe: dict[str, Any], namespace: str) -> _RunnerReplayResult:
+        raw = synthetic(recipe, namespace)
+        evidence = _RunnerEvidence(tuple(r["request_id"] for r in recipe["requests"]), _RunnerVerdict(raw["verdict"]))
+        return _RunnerReplayResult(_RunnerVerdict(raw["verdict"]), raw["reason"], evidence, evidence)
+
+    report = await BoundedReducer(runner_shaped_replay, run_nonce="objres").reduce(_sample_failing_recipe())
+
+    first = report.initial_confirmation[0]
+    assert first.verdict == ReplayVerdict.FAIL
+    assert not first.reason.startswith("replay_exception")
+    assert first.rollout is not None and first.rollout["outcome"] == "FAIL"
+    assert report.reduced is True
+    json.dumps(report.to_dict())  # the report must stay JSON-serialisable
+
+
+def test_candidates_never_break_runner_recipe_rules() -> None:
+    """A candidate whose requests all start after the rollout would be rejected by B's load_recipe; skip it."""
+    recipe = _sample_failing_recipe()
+    # "early" finishes at 2000 ms, before the rollout at 3000 ms, so it ranks below the late
+    # requests that start right after the rollout.
+    recipe["rollout_offset_ms"] = 3000
+    recipe["requests"] = [
+        {"request_id": "early", "offered_offset_ms": 0, "duration_ms": 2000},
+        {"request_id": "late-1", "offered_offset_ms": 3001, "duration_ms": 20000},
+        {"request_id": "late-2", "offered_offset_ms": 3002, "duration_ms": 20000},
+        {"request_id": "late-3", "offered_offset_ms": 3003, "duration_ms": 20000},
+    ]
+    assert runner_replay_problem(recipe) is None
+
+    nxt = generate_next_candidate(
+        recipe,
+        stage_index=0,
+        tried_request_counts={4},
+        tried_concurrencies={8},
+        tried_window_spans=set(),
+    )
+    assert nxt is not None
+    _, stage, candidate, _ = nxt
+    # Both "fewer requests" proposals keep only the late requests, so that stage is skipped.
+    assert stage == ReductionStage.LOWER_CONCURRENCY
+    assert runner_replay_problem(candidate) is None
+
+
+@pytest.mark.asyncio
+async def test_every_replayed_candidate_is_loadable_by_runner() -> None:
+    original = _sample_failing_recipe()
+    replay_fn = SyntheticReplayCallable()
+    await BoundedReducer(replay_fn, run_nonce="loadable").reduce(original)
+    assert replay_fn.calls
+    frozen_pool = {k: original["client_settings"][k] for k in ("max_connections", "max_keepalive_connections")}
+    for recipe, _namespace in replay_fn.calls:
+        assert runner_replay_problem(recipe) is None
+        # The keep-alive pool is the frozen client policy (C1); only concurrency may shrink.
+        assert {k: recipe["client_settings"][k] for k in frozen_pool} == frozen_pool

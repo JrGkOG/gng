@@ -2,11 +2,38 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+import json
+from dataclasses import asdict, dataclass, field, is_dataclass
 from enum import StrEnum
 from typing import Any, Mapping
 
 import yaml
+
+
+def _jsonable(value: Any) -> Any:
+    """Convert B's evidence dataclasses (enums, tuples, nested records) into plain JSON data."""
+    if value is None:
+        return None
+    if is_dataclass(value) and not isinstance(value, type):
+        value = asdict(value)
+    return json.loads(json.dumps(value, default=str))
+
+
+def _replay_result_to_mapping(raw: Any) -> Mapping[str, Any] | None:
+    """Accept B's `runner.replay.ReplayResult` (an object, not a dict).
+
+    B's replay call returns a frozen dataclass with `verdict`, `reason`, `baseline` and `rollout`.
+    The reducer stores it as plain JSON so reports stay serialisable.
+    """
+    if not (hasattr(raw, "verdict") and hasattr(raw, "reason")):
+        return None
+    verdict = getattr(raw, "verdict")
+    return {
+        "verdict": getattr(verdict, "value", verdict),
+        "reason": getattr(raw, "reason"),
+        "baseline": _jsonable(getattr(raw, "baseline", None)),
+        "rollout": _jsonable(getattr(raw, "rollout", None)),
+    }
 
 
 class ReplayVerdict(StrEnum):
@@ -76,7 +103,13 @@ class ReplayOutcome:
         if isinstance(raw, cls):
             return raw
         if not isinstance(raw, Mapping):
-            raise TypeError(f"Replay callable must return Mapping or ReplayOutcome, got {type(raw).__name__}")
+            converted = _replay_result_to_mapping(raw)
+            if converted is None:
+                raise TypeError(
+                    "Replay callable must return a Mapping, a ReplayOutcome or an object with "
+                    f"`verdict` and `reason` (B's ReplayResult), got {type(raw).__name__}"
+                )
+            raw = converted
         verdict = ReplayVerdict.parse(raw.get("verdict", "INCONCLUSIVE"))
         reason = str(raw.get("reason", "unspecified"))
         baseline = dict(raw["baseline"]) if isinstance(raw.get("baseline"), Mapping) else None
