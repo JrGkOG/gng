@@ -92,9 +92,23 @@ class EvidenceLedgerTests(unittest.TestCase):
             connection.execute("DROP TABLE rollout_timings")
             connection.execute("ALTER TABLE requests DROP COLUMN sent_offset_ms")
             connection.execute("ALTER TABLE requests DROP COLUMN finished_offset_ms")
+            connection.execute("ALTER TABLE runs DROP COLUMN conversion_receipt")
             connection.execute("PRAGMA user_version = 1")
         snapshot = EvidenceLedger(self.path).read_run("run-1")
         self.assertEqual(snapshot["state"], "running")
         self.assertEqual(len(snapshot["requests"]), 2)
         self.assertEqual(snapshot["pod_events"], [])
         self.assertIsNone(snapshot["rollout_timing"])
+
+    def test_keeps_publisher_disposition_separate_from_run_state(self):
+        from runner.ledger import ConversionReceipt
+
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            self.ledger.record_conversion("run-1", ConversionReceipt("evt", "pending", 0, None))
+        self.ledger.finish_run("run-1", [self.completed])
+        for status in ("pending", "delivered", "duplicate_suppressed", "rejected"):
+            with self.subTest(status=status):
+                self.ledger.record_conversion("run-1", ConversionReceipt("evt", status, 2, None))
+                saved = EvidenceLedger(self.path).read_run("run-1")
+                self.assertEqual(saved["state"], "completed")
+                self.assertEqual(saved["conversion_receipt"]["status"], status)

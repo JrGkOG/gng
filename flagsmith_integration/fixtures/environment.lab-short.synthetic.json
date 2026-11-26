@@ -1,0 +1,54 @@
+{
+  "_comment": "SYNTHETIC fixture. Hand-written to the flagsmith==6.7.0 environment-document schema; not exported from a real Flagsmith environment and not a measured result. Contains no keys.",
+  "api_key": "SYNTHETIC-lab-short",
+  "name": "lab-short (synthetic)",
+  "updated_at": "2026-11-26T00:00:00+00:00",
+  "project": {"segments": []},
+  "identity_overrides": [],
+  "feature_states": [
+    {
+      "featurestate_uuid": "00000000-0000-4000-8000-000000000001",
+      "enabled": true,
+      "feature": {"id": 1, "name": "shutdown_mode"},
+      "feature_state_value": "prestop_sleep",
+      "metadata": {
+        "experiment": {"id": 9001, "name": "shutdown_mode lab-short (synthetic)", "in_experiment": true}
+      },
+      "multivariate_feature_state_values": [
+        {
+          "id": 101,
+          "mv_fs_value_uuid": "00000000-0000-4000-8000-000000000101",
+          "percentage_allocation": 33.3333,
+          "multivariate_feature_option": {"value": "sleep_then_drain", "key": "sleep_then_drain"}
+        },
+        {
+          "id": 102,
+          "mv_fs_value_uuid": "00000000-0000-4000-8000-000000000102",
+          "percentage_allocation": 33.3333,
+          "multivariate_feature_option": {"value": "drain_then_exit", "key": "drain_then_exit"}
+        }
+      ]
+    },
+    {
+      "featurestate_uuid": "00000000-0000-4000-8000-000000000002",
+      "enabled": true,
+      "feature": {"id": 2, "name": "shutdown_sleep_seconds"},
+      "feature_state_value": 12,
+      "multivariate_feature_state_values": []
+    },
+    {
+      "featurestate_uuid": "00000000-0000-4000-8000-000000000003",
+      "enabled": true,
+      "feature": {"id": 3, "name": "shutdown_drain_seconds"},
+      "feature_state_value": 25,
+      "multivariate_feature_state_values": []
+    },
+    {
+      "featurestate_uuid": "00000000-0000-4000-8000-000000000004",
+      "enabled": false,
+      "feature": {"id": 4, "name": "rehearsals_enabled"},
+      "feature_state_value": null,
+      "multivariate_feature_state_values": []
+    }
+  ]
+}

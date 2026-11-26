@@ -138,3 +138,102 @@ async def test_bounded_reducer_stops_on_runner_replay_baseline_invalid() -> None
     assert report.label == ReductionLabel.NOT_REDUCED
     assert report.stopping_reason == StoppingReason.BASELINE_INCONCLUSIVE
     assert report.candidates_evaluated == 0
+
+
+def test_build_reproducible_failing_recipe_passes_strict_non_synthetic_runner_validation() -> None:
+    """Karthik #39: build a non-synthetic failing recipe accepted by B's real runner.replay.load_recipe."""
+    from reducer.runner_bridge import build_reproducible_failing_recipe
+
+    real_like_digest = "sha256:" + "a1b2c3d4" * 8
+    recipe = build_reproducible_failing_recipe(
+        image_digest=real_like_digest,
+        shutdown_mode="prestop_sleep",
+    )
+    assert recipe["synthetic"] is False
+    parsed = load_recipe(recipe)
+    assert parsed.image_digest == real_like_digest
+    assert parsed.shutdown_mode == "prestop_sleep"
+    assert parsed.client.max_keepalive_connections == 0
+
+    with pytest.raises(ValueError, match="real image digest"):
+        build_reproducible_failing_recipe(image_digest="sha256:" + "0" * 64, synthetic=False)
+
+
+@pytest.mark.asyncio
+async def test_live_http_bounded_reducer_and_red_to_green_repair_with_real_b_runner() -> None:
+    """Zero-mock A <-> B proof: BoundedReducer + local_http_replay_callable -> real SampleServiceController
+    + real runner.traffic + real runner.sample_service + real runner.replay.replay!
+    """
+    from reducer.engine import verify_repair_against_winner
+    from reducer.runner_bridge import build_reproducible_failing_recipe, local_http_replay_callable
+
+    recipe = build_reproducible_failing_recipe(
+        image_digest="sha256:" + "1234abcd" * 8,
+        shutdown_mode="prestop_sleep",
+        max_keepalive_connections=0,
+    )
+    replay_fn = local_http_replay_callable(time_scale=0.015)
+
+    reducer = BoundedReducer(replay_fn, max_candidates=2, max_candidate_replays=6, run_nonce="livehttp")
+    report = await reducer.reduce(recipe)
+
+    assert report.reduced is True
+    assert report.label == ReductionLabel.REDUCED_WITHIN_BUDGET
+    assert len(report.exported_recipe["requests"]) < len(recipe["requests"])
+    # Exported YAML loads cleanly through B's real load_recipe.
+    exported_doc = yaml.safe_load(report.render_recipe_yaml())
+    load_recipe(exported_doc)
+
+    # Red-to-green repair verification against real SampleServiceController + real runner.replay!
+    clean_exported = dict(report.exported_recipe)
+    clean_exported.pop("reduction", None)
+    repair = await verify_repair_against_winner(
+        clean_exported,
+        replay_fn,
+        losing_mode="prestop_sleep",
+        winning_mode="sleep_then_drain",
+    )
+    assert repair["verified_repair"] is True
+    assert repair["loser_fail_count"] >= 2
+    assert repair["winner_pass_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_reducer_namespace_accepts_reduce_names_with_uid_guarded_cleanup() -> None:
+    """Kind replay uses unique `reduce-*` namespaces instead of B's `lane-1..4`-only helper."""
+    from types import SimpleNamespace
+
+    from kubernetes.client.exceptions import ApiException
+
+    from reducer.runner_bridge import _reducer_namespace
+
+    class FakeCore:
+        def __init__(self) -> None:
+            self.created: list[str] = []
+            self.deleted: list[tuple[str, str | None]] = []
+            self.exists = False
+
+        def create_namespace(self, body: dict[str, Any], _request_timeout: int = 5) -> Any:
+            name = body["metadata"]["name"]
+            self.created.append(name)
+            self.exists = True
+            return SimpleNamespace(metadata=SimpleNamespace(name=name, uid="uid-reduce-1"))
+
+        def delete_namespace(self, name: str, body: Any = None, _request_timeout: int = 5) -> None:
+            uid = getattr(getattr(body, "preconditions", None), "uid", None)
+            self.deleted.append((name, uid))
+            self.exists = False
+
+        def read_namespace(self, name: str, _request_timeout: int = 5) -> Any:
+            if not self.exists:
+                raise ApiException(status=404)
+            return SimpleNamespace(metadata=SimpleNamespace(name=name, uid="uid-reduce-1"))
+
+    core = FakeCore()
+    async with _reducer_namespace(core, "reduce-1-init-01-abc123-b", cleanup_timeout_seconds=5.0) as ns:
+        assert ns == "reduce-1-init-01-abc123-b"
+        assert core.exists is True
+
+    assert core.created == ["reduce-1-init-01-abc123-b"]
+    assert core.deleted == [("reduce-1-init-01-abc123-b", "uid-reduce-1")]
+    assert core.exists is False

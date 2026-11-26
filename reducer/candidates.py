@@ -72,23 +72,42 @@ def runner_replay_problem(recipe: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _request_rollout_distance(req: Mapping[str, Any], rollout_offset_ms: int) -> tuple[int, int]:
-    """Rank requests by overlap/proximity to `rollout_offset_ms` so failure-inducing requests stay first."""
+def _request_rollout_distance(
+    req: Mapping[str, Any],
+    rollout_offset_ms: int,
+    *,
+    critical_offset_ms: int | None = None,
+) -> tuple[int, int]:
+    """Rank requests by overlap/proximity to the critical shutdown instant so failing requests stay first.
+
+    For `prestop_sleep`, requests killed by SIGTERM straddle `rollout_offset_ms + prestop_sleep_ms`;
+    for `none`, `drain_then_exit`, and `sleep_then_drain`, the primary anchor is `rollout_offset_ms`.
+    """
+    target_ms = rollout_offset_ms if critical_offset_ms is None else critical_offset_ms
     start_ms = int(req.get("offered_offset_ms", 0))
     duration_ms = int(req.get("duration_ms", 0))
     end_ms = start_ms + duration_ms
-    # Requests in-flight AT rollout_offset_ms or arriving immediately around rollout get distance 0.
-    if start_ms <= rollout_offset_ms <= end_ms:
+    # Requests in-flight AT target_ms get distance 0, preferring longer requests first.
+    if start_ms <= target_ms <= end_ms:
         return (0, -duration_ms)
-    dist = min(abs(start_ms - rollout_offset_ms), abs(end_ms - rollout_offset_ms))
+    dist = min(abs(start_ms - target_ms), abs(end_ms - target_ms))
     return (1, dist)
+
+
+def _critical_shutdown_offset_ms(recipe: Mapping[str, Any]) -> int:
+    rollout_ms = int(recipe.get("rollout_offset_ms", 0))
+    mode = str(recipe.get("shutdown_mode", ""))
+    if mode == "prestop_sleep":
+        sleep_s = float(recipe.get("prestop_sleep_seconds", 12))
+        return rollout_ms + round(sleep_s * 1000)
+    return rollout_ms
 
 
 def candidate_fewer_requests(
     current: Mapping[str, Any],
     tried_counts: set[int],
 ) -> tuple[dict[str, Any], str] | None:
-    """Stage 1 (A14): Reduce request count while retaining requests straddling rollout_offset_ms."""
+    """Stage 1 (A14): Reduce request count while retaining requests straddling the shutdown instant."""
     requests = list(current.get("requests", []))
     n = len(requests)
     if n <= 1:
@@ -105,8 +124,14 @@ def candidate_fewer_requests(
         return None
 
     rollout_ms = int(current.get("rollout_offset_ms", 0))
+    critical_ms = _critical_shutdown_offset_ms(current)
     indexed = list(enumerate(requests))
-    indexed.sort(key=lambda pair: (_request_rollout_distance(pair[1], rollout_ms), pair[0]))
+    indexed.sort(
+        key=lambda pair: (
+            _request_rollout_distance(pair[1], rollout_ms, critical_offset_ms=critical_ms),
+            pair[0],
+        )
+    )
     kept_indices = sorted(idx for idx, _ in indexed[:target_n])
     kept_requests = [copy.deepcopy(requests[idx]) for idx in kept_indices]
 

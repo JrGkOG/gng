@@ -355,3 +355,110 @@ async def test_running_pod_picks_up_flipped_flag_at_shutdown(tmp_path: Path) -> 
             assert resp.status_code == 200
     finally:
         await ctrl.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_sleep_then_drain_sends_connection_close_during_prestop_sleep_for_pooled_clients() -> None:
+    """A06 regression (Issue #7 #6): during sleep_then_drain's prestop_sleep, /work responses carry
+    Connection: close so pooled aiohttp & httpx clients shed old-pod sockets cleanly BEFORE SIGTERM
+    closes idle connections (preventing ServerDisconnectedError races). Control prestop_sleep must
+    leave keep-alive unchanged.
+    """
+    import aiohttp
+
+    # 1. sleep_then_drain: /work during prestop_sleep sends Connection: close to pooled aiohttp & httpx.
+    std_adapter = StaticPolicyAdapter("sleep_then_drain", sleep_s=0.30, drain_s=1.5)
+    std_cfg = ServiceConfig(
+        host="127.0.0.1",
+        port=0,
+        pod_uid="pod-std-prestop-ka",
+        identity="sim-short_api-ka",
+        run_context=RunContext.LAB,
+        exit_process_on_shutdown=False,
+    )
+    std_ctrl = SampleServiceController(
+        std_cfg, policy_adapter=std_adapter, evidence=EvidenceLogger(std_cfg, stream=io.StringIO())
+    )
+    _, port = await std_ctrl.start()
+    try:
+        connector = aiohttp.TCPConnector(force_close=False, limit=0, keepalive_timeout=60)
+        async with aiohttp.ClientSession(connector=connector) as aio_session:
+            # Warm 2 pooled connections BEFORE preStop (no Connection: close yet).
+            warm_resps = []
+            for i in range(2):
+                async with aio_session.post(
+                    f"http://127.0.0.1:{port}/work",
+                    params={"duration_ms": 10},
+                    headers={"X-Request-ID": f"warm-{i}"},
+                ) as r:
+                    await r.read()
+                    warm_resps.append(r.headers.get("Connection"))
+            assert all(h is None or h.lower() != "close" for h in warm_resps)
+
+            # Start preStop (300 ms sleep) in background.
+            async with httpx.AsyncClient(
+                base_url=f"http://127.0.0.1:{port}",
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=4),
+                timeout=3.0,
+            ) as hx_client:
+                hx_warm = await hx_client.get("/work", params={"duration_ms": 10}, headers={"X-Request-ID": "hx-w"})
+                assert hx_warm.status_code == 200
+                assert hx_warm.headers.get("connection", "").lower() != "close"
+
+                prestop_task = asyncio.create_task(hx_client.get("/lifecycle/prestop"))
+                await asyncio.sleep(0.05)  # inside prestop_sleep, BEFORE SIGTERM!
+                assert std_ctrl.closing_keepalive is True
+                assert std_ctrl.draining is False
+                assert std_ctrl.accepting_work is True
+
+                # Requests served during prestop_sleep must succeed 200 AND send Connection: close!
+                async with aio_session.post(
+                    f"http://127.0.0.1:{port}/work",
+                    params={"duration_ms": 20},
+                    headers={"X-Request-ID": "aio-during-sleep"},
+                ) as aio_r:
+                    body = await aio_r.json()
+                    assert aio_r.status == 200
+                    assert aio_r.headers.get("Connection", "").lower() == "close"
+                    assert body["connection_close_sent"] is True
+
+                hx_during = await hx_client.get(
+                    "/work", params={"duration_ms": 20}, headers={"X-Request-ID": "hx-during-sleep"}
+                )
+                assert hx_during.status_code == 200
+                assert hx_during.headers.get("connection", "").lower() == "close"
+                assert hx_during.json()["connection_close_sent"] is True
+
+                prestop_resp = await prestop_task
+                assert prestop_resp.status_code == 200
+
+            await std_ctrl.handle_sigterm()
+    finally:
+        await std_ctrl.cleanup()
+
+    # 2. Control prestop_sleep must NOT send Connection: close during prestop_sleep.
+    ctrl_adapter = StaticPolicyAdapter("prestop_sleep", sleep_s=0.20, drain_s=1.5)
+    ctrl_cfg = ServiceConfig(
+        host="127.0.0.1",
+        port=0,
+        pod_uid="pod-ctrl-prestop-ka",
+        identity="sim-short_api-ctrl",
+        run_context=RunContext.LAB,
+        exit_process_on_shutdown=False,
+    )
+    ctrl_srv = SampleServiceController(
+        ctrl_cfg, policy_adapter=ctrl_adapter, evidence=EvidenceLogger(ctrl_cfg, stream=io.StringIO())
+    )
+    _, ctrl_port = await ctrl_srv.start()
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{ctrl_port}", timeout=3.0) as hx_client:
+            prestop_task = asyncio.create_task(hx_client.get("/lifecycle/prestop"))
+            await asyncio.sleep(0.04)
+            assert ctrl_srv.closing_keepalive is False
+            resp = await hx_client.get("/work", params={"duration_ms": 20}, headers={"X-Request-ID": "ctrl-sleep"})
+            assert resp.status_code == 200
+            assert resp.headers.get("connection", "").lower() != "close"
+            await prestop_task
+            await ctrl_srv.handle_sigterm()
+    finally:
+        await ctrl_srv.cleanup()
