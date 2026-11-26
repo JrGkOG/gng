@@ -22,6 +22,7 @@ MAX_DRAIN_SECONDS = 25
 SHUTDOWN_MODE_FLAG = "shutdown_mode"
 SLEEP_SECONDS_FLAG = "shutdown_sleep_seconds"
 DRAIN_SECONDS_FLAG = "shutdown_drain_seconds"
+REHEARSALS_FLAG = "rehearsals_enabled"  # environment-level gate checked by B before patching
 
 
 @dataclass(frozen=True)

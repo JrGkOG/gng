@@ -31,6 +31,7 @@ from flagsmith_integration.policy import (
     FALLBACK_MODE,
     MAX_DRAIN_SECONDS,
     MAX_SLEEP_SECONDS,
+    REHEARSALS_FLAG,
     SHUTDOWN_MODE_FLAG,
     SLEEP_SECONDS_FLAG,
     FlagReading,
@@ -64,6 +65,18 @@ class PolicyDecision:
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "warnings": list(self.warnings)}
+
+
+@dataclass(frozen=True)
+class RehearsalGate:
+    enabled: bool
+    source: str  # "local" | "offline" | "fallback"
+    environment_revision: str | None
+    reason: str | None  # None only when enabled
+    checked_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 def _now() -> str:
@@ -224,9 +237,41 @@ class PolicyAdapter:
         return True
 
     def evaluate(self, identity: str, traits: Mapping[str, Any]) -> PolicyDecision:
-        return _log_decision(self._evaluate(identity, traits))
+        """preStop: decide and queue the exposure for the applied arm."""
+        return _log_decision(self._evaluate(identity, traits, record_exposure=True))
 
-    def _evaluate(self, identity: str, traits: Mapping[str, Any]) -> PolicyDecision:
+    def lookup(self, identity: str, traits: Mapping[str, Any]) -> PolicyDecision:
+        """Read-only: the same decision as ``evaluate`` but never queues an exposure."""
+        return _log_decision(self._evaluate(identity, traits, record_exposure=False))
+
+    def rehearsals_enabled(self) -> RehearsalGate:
+        """Environment-level gate, read now from the locally refreshed document. Fails closed."""
+        if self._client is None:
+            return self._gate(False, "fallback", None, self._unavailable_reason or "client_unavailable")
+        try:
+            if not self._has_local_data():
+                return self._gate(False, "fallback", None, "local_environment_unavailable")
+            revision = self._revision()
+            flag = _get_flag(self._client.get_environment_flags(), REHEARSALS_FLAG)
+        except Exception as error:  # the runner must always get an answer
+            logger.exception("Rehearsals gate check failed")
+            return self._gate(False, "fallback", None, f"evaluation_error:{type(error).__name__}")
+        if flag is None:
+            return self._gate(False, self._source, revision, "rehearsals_enabled_missing")
+        if not flag.enabled:
+            return self._gate(False, self._source, revision, "rehearsals_disabled")
+        return self._gate(True, self._source, revision, None)
+
+    @staticmethod
+    def _gate(enabled: bool, source: str, revision: str | None, reason: str | None) -> RehearsalGate:
+        gate = RehearsalGate(enabled, source, revision, reason, _now())
+        level = logging.INFO if enabled else logging.WARNING
+        logger.log(level, "rehearsal_gate %s", json.dumps(gate.to_dict(), sort_keys=True))
+        return gate
+
+    def _evaluate(
+        self, identity: str, traits: Mapping[str, Any], *, record_exposure: bool
+    ) -> PolicyDecision:
         if error := _input_error(identity, traits):
             return _fallback(identity, error)
         if self._client is None:
@@ -235,12 +280,12 @@ class PolicyAdapter:
             # Without a document the SDK would silently call the remote API (10 s timeout).
             if not self._has_local_data():
                 return _fallback(identity, "local_environment_unavailable")
-            return self._decide(identity, dict(traits))
+            return self._decide(identity, dict(traits), record_exposure=record_exposure)
         except Exception as error:  # preStop must always get an answer
             logger.exception("Policy evaluation failed for %s", identity)
             return _fallback(identity, f"evaluation_error:{type(error).__name__}")
 
-    def _decide(self, identity: str, traits: dict[str, Any]) -> PolicyDecision:
+    def _decide(self, identity: str, traits: dict[str, Any], *, record_exposure: bool) -> PolicyDecision:
         revision = self._revision()
         flags = self._client.get_identity_flags(identity, traits)  # one evaluation for all flags
         mode_flag = _get_flag(flags, SHUTDOWN_MODE_FLAG)
@@ -256,6 +301,8 @@ class PolicyAdapter:
         exposure = _exposure_status(
             mode_flag, events_enabled=self._events_enabled, mode_applied=fallback_reason is None
         )
+        if exposure == "queued" and not record_exposure:
+            exposure = "lookup_only"
         if exposure == "queued":
             self._client.track_exposure_event(
                 feature_name=SHUTDOWN_MODE_FLAG,

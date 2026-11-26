@@ -38,6 +38,25 @@ should allow for it. If the fetch fails, `evaluate` falls back until a later 10 
 Every `evaluate` call logs one `policy_decision {json}` line: INFO for flag decisions, WARNING for
 fallbacks. The key is never logged.
 
+## Use from the runner (for B)
+
+```python
+decision = adapter.lookup(identity, traits)   # same PolicyDecision as evaluate, but never queues an exposure
+gate = adapter.rehearsals_enabled()            # RehearsalGate(enabled, source, environment_revision, reason, checked_at)
+if not gate.enabled:
+    ...                                        # do not patch; gate.reason says why
+```
+
+- `lookup` applies the same rules and fallbacks as `evaluate`. Where `evaluate` would queue an
+  exposure it reports `exposure="lookup_only"`; all other statuses are unchanged. Only the pod's
+  preStop `evaluate` records the exposure, so each rollout counts once.
+- `rehearsals_enabled` reads the environment-level `rehearsals_enabled` flag (its enabled state)
+  from the locally refreshed document at call time, so it can be up to 10 s stale. It
+  **fails closed**: `enabled=False` with reason `rehearsals_disabled`,
+  `rehearsals_enabled_missing`, `local_environment_unavailable`,
+  `no_flagsmith_configuration`, `local_init_error:<Err>` or `evaluation_error:<Err>`. It never
+  raises, makes no network call, and logs one `rehearsal_gate {json}` line (WARNING when closed).
+
 `from_env` picks, in order:
 
 | Variable | Result |
@@ -61,7 +80,7 @@ Otherwise exposures go to Flagsmith cloud with that key (the adapter logs a warn
 | `source` | `local`, `offline`, `fallback` |
 | `environment_revision` | environment document `updated_at`, normalised to UTC ISO 8601 (`+00:00`), or null |
 | `variant`, `experiment_id` | SDK variant key (`control` for the control arm) and experiment id, or null |
-| `exposure` | `queued` (buffered, **not** delivery proof), `not_tracked_offline`, `not_in_experiment`, `flag_disabled`, `flag_missing`, `no_variant`, `skipped_fallback` (enrolled, but the served value was unusable so control was applied and **no** exposure was sent), `not_evaluated` |
+| `exposure` | `queued` (buffered, **not** delivery proof), `not_tracked_offline`, `not_in_experiment`, `flag_disabled`, `flag_missing`, `no_variant`, `skipped_fallback` (enrolled, but the served value was unusable so control was applied and **no** exposure was sent), `lookup_only` (from `lookup`: would have been queued), `not_evaluated` |
 | `fallback_reason` | null, or e.g. `invalid_identity`, `invalid_traits`, `local_environment_unavailable`, `local_init_error:<Err>`, `offline_file_unavailable:<Err>`, `shutdown_mode_missing/disabled/unknown_value`, `evaluation_error:<Err>`, `no_flagsmith_configuration` |
 | `warnings` | e.g. `sleep_clamped`, `drain_disabled`, `sleep_invalid`, `sleep_missing` |
 
