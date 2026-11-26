@@ -162,7 +162,7 @@ function CursorGlow() {
 }
 
 function Marquee() {
-  const text = "📜 THE DOOM PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · A NEW VERSION RISES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop IT ASKS FLAGSMITH HOW TO FALL ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · EVERY CASUALTY IS COUNTED ✶ ";
+  const text = "⚡ THE DOOM PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · INCURSION: A NEW VERSION ARRIVES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop FLAGSMITH CHOOSES ITS VARIANT ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · EVERY CASUALTY IS COUNTED ✶ THE SNAP: rehearsals_enabled OFF HALTS EVERY TEST ✶ ";
   return (
     <div className="marquee" role="note" aria-label="Simulated traffic: generated requests against a sample service, not real users.">
       <div className="marquee-track" aria-hidden>{text.repeat(6)}</div>
@@ -180,7 +180,7 @@ const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 const TIPS = [
   "LORE: drain_then_exit seals the gate first, then lets the last requests finish.",
   "LORE: at the final moment (preStop) the doomed pod asks Flagsmith how it must fall.",
-  "LORE: one replica, maxSurge 1, maxUnavailable 0. The citadel allows no shortcuts.",
+  "LORE: the snap (rehearsals_enabled OFF) halts every test across the multiverse.",
   "LORE: a request that never answered is a casualty, never a survivor.",
 ];
 
@@ -196,6 +196,7 @@ function Intro() {
   if (phase === "off") return null;
   return (
     <div className={`intro ${phase}`} onClick={() => setPhase("out")} role="presentation">
+      <div className="portal" aria-hidden><i /><i /><i /></div>
       <svg className="mask" viewBox="0 0 200 240" aria-hidden>
         <defs><linearGradient id="iron" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#c9d3dc" /><stop offset=".5" stopColor="#6c7a86" /><stop offset="1" stopColor="#2b333a" /></linearGradient></defs>
         <path d="M100 8 C150 8 182 44 182 104 C182 168 150 220 100 232 C50 220 18 168 18 104 C18 44 50 8 100 8Z" fill="url(#iron)" stroke="#0d1a12" strokeWidth="4" />
@@ -219,6 +220,7 @@ function Intro() {
 /** Neon district sign shown above each section. */
 const District = ({ name, why }: { name: string; why: string }) => (
   <div className="district" aria-label={`${name}: ${why}`}>
+    <span className="district-portal" aria-hidden />
     <span className="district-welcome mono">welcome to</span>
     <b>{name}</b>
     <span className="district-why mono">{why}</span>
@@ -286,8 +288,8 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
       <Wanted lost={lost} total={total} />
       <div className="stats">
         <Stat label="survivors · requests kept alive" value={total - lost} />
-        <Stat label="doom events replayed" value={runs.length} />
-        <Stat label="requests sent into the doom" value={total} />
+        <Stat label="incursions survived or fallen" value={runs.length} />
+        <Stat label="requests sent into the incursion" value={total} />
         <Stat label="casualties · lost or no answer" value={lost} warn={lost > 0} />
       </div>
     </header>
@@ -334,7 +336,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   const ok = r.requests_total ? r.requests_completed / r.requests_total : 0;
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
-      <div className="mission mono">doom event</div>
+      <div className="mission mono">incursion</div>
       {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed + r.requests_unobserved === 0 ? "survived" : "fell"}</div>}
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
@@ -347,7 +349,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
       {r.state === "completed" && r.requests_completed > 0 && <div className="respect" title="survivors = requests this rollout kept alive">+{r.requests_completed} survivors</div>}
       <ul className="objectives mono">
         <li className={r.requests_failed + r.requests_unobserved === 0 ? "done" : "fail"}>No request shall fall</li>
-        <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Complete the doom event</li>
+        <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Survive the incursion</li>
       </ul>
     </button>
   );
@@ -361,9 +363,9 @@ function Timeline({ run }: { run: RunRecord }) {
     <section className="panel reveal cinematic" key={run.run_id}>
       <div className="letterbox top" /><div className="letterbox bottom" />
       <Radar run={run} />
-      <District name="CHAMBER II · THE TIME LOOP" why="replay the pod's final seconds, millisecond by millisecond" />
+      <District name="THE TIMELINE" why="rewind the doomed pod's final seconds, millisecond by millisecond" />
       <div className="panel-head">
-        <h2><span className="num">II</span> Time loop <em>what happened, in order</em></h2>
+        <h2><span className="num">II</span> Timeline <em>rewind what happened</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
       </div>
       <p className="mono small">identity {run.assignment.identity} · assigned <b style={{ color: hue(run.assignment.assigned_mode) }}>{run.assignment.assigned_mode}</b> · seed {run.seed}</p>
@@ -395,7 +397,7 @@ function Profile({ p }: { p: ProfileResult }) {
   const most = Math.max(1, ...p.arms.map((a) => a.runs));
   return (
     <article className="profile electric">
-      <Slam text={p.decision === "winner" ? `variant chosen · ${p.winner_mode} saves more requests` : p.decision === "inconclusive" ? "no variant proven · the control (prestop_sleep) stands" : p.decision === "control" ? "the control prevails · prestop_sleep stands" : "the multiverse is silent · no results yet"}
+      <Slam text={p.decision === "winner" ? `endgame · the ${p.winner_mode} variant saves more requests` : p.decision === "inconclusive" ? "no variant proven · the control timeline (prestop_sleep) holds" : p.decision === "control" ? "the control timeline holds · prestop_sleep" : "the multiverse is silent · no results yet"}
         tone={p.decision === "winner" ? "good" : p.decision === "unavailable" ? "bad" : "meh"} />
       <div className="verdict" data-d={p.decision}>
         <span className="mono small">{p.profile}</span>
@@ -408,7 +410,7 @@ function Profile({ p }: { p: ProfileResult }) {
       <div className="arms">
         {p.arms.map((a) => (
           <div key={a.mode} className="arm" style={{ ["--c" as string]: hue(a.mode) }}>
-            <div className="arm-name mono">{a.mode}</div>
+            <div className="arm-name mono glitch" data-t={a.mode}>{a.mode}</div>
             <div className="arm-bar"><i style={{ width: `${(a.runs / most) * 100}%` }} /><s style={{ width: `${(a.eligible_runs / most) * 100}%` }} /></div>
             <div className="mono small">{a.eligible_runs}/{a.runs} eligible · {a.dropped_requests} dropped</div>
           </div>
@@ -457,8 +459,8 @@ export default function App() {
         <Hero runs={list} pods={pods} />
 
         <section className="panel reveal">
-          <District name="CHAMBER I · DOOM EVENTS" why="each one is a rollout: a new version arrives and the old pod is doomed" />
-          <div className="panel-head"><h2><span className="num">I</span> Doom events</h2><span className="mono small">one doom event = one rollout under one variant (shutdown strategy) · pick one to enter its time loop</span></div>
+          <District name="INCURSIONS" why="a rollout: the new version collides with the old one, and the old pod is doomed" />
+          <div className="panel-head"><h2><span className="num">I</span> Incursions</h2><span className="mono small">one incursion = one rollout under one variant (shutdown strategy) · pick one to open its timeline</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (
             <div className="cards">
               {list.map((r, i) => <RunCard key={r.run_id} i={i} r={r} active={r.run_id === selected} onPick={() => setSelected(r.run_id)} />)}
@@ -469,9 +471,9 @@ export default function App() {
         {selected && (!run ? <p className="mono">loading…</p> : !run.ok ? <Err error={run.error} /> : <Timeline run={run.data} />)}
 
         <section className="panel reveal">
-          <District name="CHAMBER III · THE MULTIVERSE VERDICT" why="every rollout ran in its own universe with its own variant; here we judge them" />
+          <District name="ENDGAME" why="every rollout ran in its own universe with its own variant; the multiverse delivers its verdict" />
           <div className="panel-head">
-            <h2><span className="num">III</span> Which variant prevails?</h2>
+            <h2><span className="num">III</span> The multiverse verdict</h2>
             {results?.ok && <span className="tag">{results.data.source}{results.data.synthetic && results.data.source !== "synthetic" ? " · synthetic" : ""}</span>}
           </div>
           {!results ? <p className="mono">loading…</p> : !results.ok ? (
