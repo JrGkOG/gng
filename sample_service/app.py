@@ -47,6 +47,7 @@ class SampleServiceController:
 
         self.ready: bool = True
         self.draining: bool = False
+        self.closing_keepalive: bool = False
         self.accepting_work: bool = True
         self.decision: PolicyDecision | None = None
 
@@ -90,14 +91,25 @@ class SampleServiceController:
         app.router.add_get("/lifecycle/evidence", self.handle_evidence)
         return app
 
-    def _apply_common_headers(self, response: web.StreamResponse, request_id: str | None = None) -> bool:
+    def _should_close_connection(self, *, is_work: bool = False) -> bool:
+        return self.draining or (is_work and self.closing_keepalive)
+
+    def _apply_common_headers(
+        self,
+        response: web.StreamResponse,
+        request_id: str | None = None,
+        *,
+        is_work: bool = False,
+    ) -> bool:
         response.headers["X-Pod-UID"] = self.config.pod_uid
         response.headers["X-Run-Context"] = self.config.run_context.value
         if request_id:
             response.headers["X-Request-ID"] = request_id
         connection_close_sent = False
-        if self.draining:
-            # A06: Send Connection: close on HTTP/1.1 responses during drain.
+        if self._should_close_connection(is_work=is_work):
+            # A06: Send Connection: close on HTTP/1.1 responses during drain and (for /work in
+            # draining modes) once preStop begins so pooled clients shed old-pod sockets cleanly
+            # before SIGTERM closes idle connections.
             response.headers["Connection"] = "close"
             response.force_close()
             connection_close_sent = True
@@ -209,6 +221,7 @@ class SampleServiceController:
             if duration_ms > 0:
                 await asyncio.sleep(duration_ms / 1000.0)
             actual_ms = round((time.monotonic() - started) * 1000.0, 3)
+            will_close = self._should_close_connection(is_work=True)
             resp = web.json_response(
                 {
                     "status": "completed",
@@ -219,11 +232,12 @@ class SampleServiceController:
                     "planned_duration_ms": duration_ms,
                     "actual_duration_ms": actual_ms,
                     "draining": self.draining,
-                    "connection_close_sent": self.draining,
+                    "closing_keepalive": self.closing_keepalive,
+                    "connection_close_sent": will_close,
                 },
                 status=200,
             )
-            connection_close_sent = self._apply_common_headers(resp, request_id=request_id)
+            connection_close_sent = self._apply_common_headers(resp, request_id=request_id, is_work=True)
             return resp
         except asyncio.CancelledError:
             aborted = True
@@ -278,6 +292,13 @@ class SampleServiceController:
                 self._emit_decision(self.decision)
 
             decision = self.decision
+            # A06: For both draining modes, start sending Connection: close on /work responses as
+            # soon as preStop fires so pooled HTTP/1.1 clients (aiohttp/httpx) stop pinning sockets
+            # to the terminating pod during prestop_sleep and migrate cleanly to the new pod before
+            # SIGTERM closes idle connections. Control `prestop_sleep` leaves keep-alive untouched.
+            if decision.mode in (ShutdownMode.SLEEP_THEN_DRAIN, ShutdownMode.DRAIN_THEN_EXIT):
+                self.closing_keepalive = True
+
             # A02: Only prestop_sleep and sleep_then_drain sleep during preStop.
             # Keep accepting traffic during preStop sleep so endpoint removal propagates cleanly.
             if decision.mode in (ShutdownMode.PRESTOP_SLEEP, ShutdownMode.SLEEP_THEN_DRAIN):
@@ -287,6 +308,7 @@ class SampleServiceController:
                     applied_mode=decision.mode.value,
                     configured_seconds=decision.prestop_sleep_seconds,
                     effective_seconds=sleep_s,
+                    closing_keepalive=self.closing_keepalive,
                     in_flight_count=self.in_flight_count,
                 )
                 sleep_started = time.monotonic()
@@ -317,6 +339,7 @@ class SampleServiceController:
                 "run_context": self.config.run_context.value,
                 "ready": self.ready,
                 "draining": self.draining,
+                "closing_keepalive": self.closing_keepalive,
                 "accepting_work": self.accepting_work,
                 "in_flight_count": self.in_flight_count,
                 "decision": self.decision.to_dict() if self.decision else None,
@@ -402,13 +425,15 @@ class SampleServiceController:
             await self._stop_listening()
             aborted_conns = self._abort_all_connections()
             await asyncio.sleep(0)
-            await self.evaluator.close(timeout_seconds=2.0)
+            flush_ms, flush_err = await self.evaluator.close(timeout_seconds=2.0)
             self.evidence.emit(
                 "process_exiting",
                 exit_code=0,
                 applied_mode=decision.mode.value,
                 remaining_in_flight=remaining,
                 aborted_connections=aborted_conns,
+                policy_flush_duration_ms=flush_ms,
+                policy_flush_error=flush_err,
             )
             self._exit_code = 0
             self._shutdown_complete_event.set()
@@ -420,6 +445,7 @@ class SampleServiceController:
         # wait up to drain_timeout_seconds.
         self.ready = False
         self.draining = True
+        self.closing_keepalive = True
         self.accepting_work = False
         self.evidence.emit(
             "readiness_changed",
@@ -473,7 +499,7 @@ class SampleServiceController:
             self._abort_all_connections()
             await asyncio.sleep(0)
 
-        await self.evaluator.close(timeout_seconds=2.0)
+        flush_ms, flush_err = await self.evaluator.close(timeout_seconds=2.0)
 
         self.evidence.emit(
             "process_exiting",
@@ -481,6 +507,8 @@ class SampleServiceController:
             applied_mode=decision.mode.value,
             remaining_in_flight=remaining,
             timed_out=timed_out,
+            policy_flush_duration_ms=flush_ms,
+            policy_flush_error=flush_err,
         )
         self._exit_code = 0
         self._shutdown_complete_event.set()
