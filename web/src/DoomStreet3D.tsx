@@ -31,32 +31,59 @@ function facade() {
   return t;
 }
 
-/** Original armoured sorcerer-king: hooded green cloak, iron faceplate, gold clasps, glowing eyes. */
+/** Original armoured sorcerer-king: full armoured body, open hood, sculpted iron mask with
+ *  grille, gold clasps and chain, flowing cape and a raised hand holding green energy. */
 function figure() {
   const g = new THREE.Group();
-  const cloth = new THREE.MeshStandardMaterial({ color: 0x0f3a22, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide });
-  const iron = new THREE.MeshStandardMaterial({ color: 0x8a949c, roughness: 0.35, metalness: 0.9 });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.3, metalness: 1 });
-  const cape = new THREE.Mesh(new THREE.ConeGeometry(1.35, 3.4, 28, 8, true), cloth);
-  cape.position.y = 1.7; g.add(cape);
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 1.5, 16), iron);
-  torso.position.y = 2.2; g.add(torso);
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 16, Math.PI * 0.25, Math.PI * 1.5, 0, Math.PI * 0.7), cloth); hood.rotation.y = Math.PI;
-  hood.position.y = 3.15; g.add(hood);
-  const face = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.12), iron);
-  face.position.set(0, 3.0, 0.5); g.add(face);
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x5dff9f });
-  for (const x of [-0.1, 0.1]) {
-    const e = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.035, 0.02), eyeMat);
-    e.position.set(x, 3.08, 0.57); g.add(e);
+  const cloth = new THREE.MeshStandardMaterial({ color: 0x0e3b22, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide });
+  const tunic = new THREE.MeshStandardMaterial({ color: 0x0b2a18, roughness: 0.9 });
+  const iron = new THREE.MeshStandardMaterial({ color: 0x9aa4ac, roughness: 0.28, metalness: 0.95 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.4, metalness: 0.9 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.25, metalness: 1 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0x5dff9f });
+  const add = (m: THREE.Mesh, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => { m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m; };
+
+  // legs: greaves + boots
+  for (const x of [-0.22, 0.22]) {
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.13, 1.1, 14), iron), x, 0.75, 0);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.42), dark), x, 0.1, 0.06);
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), dark), x, 1.32, 0.02);
   }
-  for (const x of [-0.42, 0.42]) {
-    const clasp = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.05, 10, 24), gold);
-    clasp.position.set(x, 2.75, 0.42); g.add(clasp);
+  // tunic skirt and belt
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 0.9, 20, 1, true), tunic), 0, 1.35, 0);
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.05, 8, 32), gold), 0, 1.78, 0, Math.PI / 2);
+  // torso: armoured chest (lathe) + green tabard
+  const chestPts = [[0.36, 0], [0.42, 0.3], [0.5, 0.65], [0.52, 0.85], [0.36, 1.0], [0.18, 1.05]].map(([x, y]) => new THREE.Vector2(x, y));
+  add(new THREE.Mesh(new THREE.LatheGeometry(chestPts, 24), iron), 0, 1.78, 0);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(0.42, 1.1), tunic), 0, 2.2, 0.47);
+  // pauldrons, arms, gauntlets
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), iron), s * 0.6, 2.62, 0, 0, 0, -s * 0.35);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.62, 12), dark), s * 0.66, 2.22, 0, 0, 0, s * 0.12);
   }
-  const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 6), gold);
-  chain.rotation.z = Math.PI / 2; chain.position.set(0, 2.68, 0.46); g.add(chain);
-  g.userData = { cape, eyeMat };
+  // left arm hangs; right forearm raised with energy
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.58, 12), iron), -0.72, 1.7, 0.05);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.18), iron), -0.74, 1.35, 0.06);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.6, 12), iron), 0.78, 2.0, 0.28, -1.1, 0, -0.2);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.2), iron), 0.82, 2.28, 0.58);
+  const orb = add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), new THREE.MeshBasicMaterial({ color: 0x18f27a })), 0.84, 2.5, 0.66);
+  // gold clasps + chain
+  for (const x of [-0.3, 0.3]) add(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 20), gold), x, 2.7, 0.44, Math.PI / 2);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6), gold), 0, 2.64, 0.47, 0, 0, Math.PI / 2);
+  // head: sculpted iron mask with grille and glowing eye slits
+  const maskPts = [[0.0, 0], [0.16, 0.02], [0.22, 0.14], [0.24, 0.32], [0.22, 0.48], [0.14, 0.58], [0, 0.6]].map(([x, y]) => new THREE.Vector2(x, y));
+  const mask = add(new THREE.Mesh(new THREE.LatheGeometry(maskPts, 20), iron), 0, 2.84, 0.06);
+  mask.scale.set(1, 1, 0.9);
+  for (const x of [-0.09, 0.09]) add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.02), glow), x, 3.24, 0.29);
+  for (let i = 0; i < 4; i++) add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, 0.02), dark), -0.06 + i * 0.04, 2.98, 0.27);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.02), dark), 0, 3.12, 0.28);
+  // open hood: back shell + side drapes framing the mask
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 16, Math.PI * 0.72, Math.PI * 1.56, 0, Math.PI * 0.75), cloth), 0, 3.14, -0.04);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 0.7, 24, 1, true, Math.PI * 0.22, Math.PI * 1.56), cloth), 0, 2.72, -0.04);
+  // cape: segmented plane behind, animated in the frame loop
+  const capeGeo = new THREE.PlaneGeometry(1.7, 2.9, 12, 16);
+  const cape = add(new THREE.Mesh(capeGeo, cloth), 0, 1.3, -0.36);
+  g.userData = { cape, capeBase: (capeGeo.attributes.position as THREE.BufferAttribute).array.slice(), eyeMat: glow, orb };
   return g;
 }
 
@@ -84,7 +111,9 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
 
     scene.add(new THREE.HemisphereLight(0x2a5a48, 0x050505, 0.5));
-    const green = new THREE.PointLight(0x3dff8a, 18, 14, 2); green.position.set(3.6, 2.5, 1.6); scene.add(green);
+    const green = new THREE.PointLight(0x3dff8a, 18, 14, 2); green.position.set(4.5, 3, 1.4);
+    const rim = new THREE.DirectionalLight(0x9fd8ff, 1.4); rim.position.set(-3, 6, -6); scene.add(rim);
+    const key = new THREE.SpotLight(0xc8d8e0, 60, 20, 0.35, 0.6, 1.5); key.position.set(0, 5, 9); key.target.position.set(3.6, 2.6, 0); scene.add(key, key.target); scene.add(green);
     const red = new THREE.PointLight(0xff2030, 0, 22, 2); red.position.set(-5, 1.6, 4); scene.add(red);
     const blue = new THREE.PointLight(0x2a6bff, 0, 22, 2); blue.position.set(5, 1.6, 3); scene.add(blue);
     const lampL = new THREE.PointLight(0xffb060, 10, 16, 2); lampL.position.set(-6, 6, -6); scene.add(lampL);
@@ -135,7 +164,7 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
 
     // the figure
     const FX = 3.6;
-    const fig = figure(); fig.position.set(FX, 0, 0); fig.scale.setScalar(1.1); fig.rotation.y = -0.35; scene.add(fig);
+    const fig = figure(); fig.position.set(FX, 0, 0); fig.scale.setScalar(1.25); fig.rotation.y = -0.35; scene.add(fig);
 
     // green mist: swirls at the feet, some of it flows to the doomed pod
     const mistTex = blob("rgba(70,255,140,.55)");
@@ -143,7 +172,7 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
     for (let i = 0; i < 140; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: mistTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }));
       const flow = i % 4 === 0 ? Math.random() : -1;
-      s.scale.setScalar(0.8 + Math.random() * 1.8); scene.add(s);
+      s.scale.setScalar(0.5 + Math.random() * 1.1); scene.add(s);
       mist.push({ s, a: Math.random() * Math.PI * 2, r: 0.6 + Math.random() * 1.8, y: Math.random() * 2.5, flow });
     }
 
@@ -178,8 +207,8 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
 
       // camera: slow push-in and orbit, nudged by the mouse
       const k = (t % 20) / 20;
-      camera.position.set(-0.5 + Math.sin(t * 0.12) * 1.2 + mx * 1.6, 2.1 - my * 0.8 + Math.sin(t * 0.3) * 0.1, 12 - k * 2);
-      camera.lookAt(1.2, 3, -2);
+      camera.position.set(0.6 + Math.sin(t * 0.12) * 0.8 + mx * 1.2, 2.3 - my * 0.6 + Math.sin(t * 0.3) * 0.08, 8.6 - k * 1.2);
+      camera.lookAt(2.3, 2.3, -1);
 
       // police bars alternate
       const ph = Math.floor(t * 6) % 2 === 0;
@@ -190,8 +219,18 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
 
       // the figure breathes; eyes and green light pulse; cape sways
       fig.rotation.y = -0.35 + Math.sin(t * 0.4) * 0.1;
-      fig.userData.cape.rotation.z = Math.sin(t * 1.3) * 0.03;
-      green.intensity = 16 + Math.sin(t * 2.2) * 6;
+      {
+        const cape = fig.userData.cape as THREE.Mesh, base = fig.userData.capeBase as Float32Array;
+        const pa = cape.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < pa.count; i++) {
+          const x = base[i * 3], y = base[i * 3 + 1];
+          const drop = (1.45 - y) / 2.9; // 0 at top, 1 at hem
+          pa.setZ(i, Math.sin(t * 2 + x * 2.5 + y * 1.5) * 0.18 * drop - drop * 0.25);
+        }
+        pa.needsUpdate = true;
+        (fig.userData.orb as THREE.Mesh).scale.setScalar(1 + Math.sin(t * 4) * 0.25);
+      }
+      green.intensity = 8 + Math.sin(t * 2.2) * 3;
       (fig.userData.eyeMat as THREE.MeshBasicMaterial).color.setHSL(0.4, 1, 0.55 + Math.sin(t * 3) * 0.15);
 
       // mist: swirl, and a stream to the doomed pod while it still exists
@@ -203,8 +242,8 @@ export default function DoomStreet3D({ pods }: { pods: PodBlip[] }) {
           (m.s.material as THREE.SpriteMaterial).opacity = 0.6 * Math.sin(m.flow * Math.PI);
         } else {
           m.a += 0.004 + (i % 5) * 0.0015;
-          m.s.position.set(FX + Math.cos(m.a) * m.r, 0.2 + ((m.y + t * 0.25) % 2.6), Math.sin(m.a) * m.r);
-          (m.s.material as THREE.SpriteMaterial).opacity = 0.35;
+          m.s.position.set(FX + Math.cos(m.a) * m.r, 0.05 + ((m.y + t * 0.25) % 1.2), Math.sin(m.a) * m.r);
+          (m.s.material as THREE.SpriteMaterial).opacity = 0.16;
         }
       });
 

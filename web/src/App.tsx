@@ -4,6 +4,7 @@ import ReplayRun3D from "./ReplayRun3D";
 import Skyline3D from "./Skyline3D";
 import Stones from "./Stones";
 import Snap from "./Snap";
+import { Reactor, ShieldThrow, Thunder } from "./Powers2D";
 import { PowerFx, PowerTag, POWERS } from "./Powers";
 import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
 
@@ -452,6 +453,8 @@ export default function App() {
     <>
       <Sparks />
       <Intro />
+      <Thunder />
+      <Reactor online={!!runs?.ok} />
       <div className="progress" aria-hidden />
       <Cursor />
       <CursorGlow />
@@ -476,6 +479,7 @@ export default function App() {
         </section>
 
         <section className="panel reveal">
+          <ShieldThrow />
           <District name="ASSEMBLE" why="each mission is one rollout; each shutdown variant fights with one Avenger's power" />
           <div className="panel-head"><h2><span className="num">I</span> Missions</h2><span className="mono small">one mission = one rollout under one variant · pick one to start the time heist</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (

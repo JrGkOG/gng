@@ -530,3 +530,29 @@ h1 em.neon { animation: wobble 4s ease-in-out 1.4s infinite, energy 2.4s ease-in
 .doom-street canvas { filter: saturate(1.1) contrast(1.05); }
 
 @media (max-width: 800px) { .hero h1 { max-width: none; } }
+
+/* ⚡ thunder */
+.thunder { position: fixed; inset: 0; pointer-events: none; z-index: 95; mix-blend-mode: screen; }
+/* 🛡 shield throw */
+.shield-throw { position: absolute; right: 0; top: 10px; display: grid; justify-items: center; gap: 6px; opacity: 0; pointer-events: none; z-index: 3; }
+.shield-throw svg { width: clamp(70px, 9vw, 120px); filter: drop-shadow(0 8px 18px rgba(0,0,0,.6)) drop-shadow(0 0 14px rgba(230,236,245,.25)); }
+.shield-throw.go { animation: shieldIn 1.6s cubic-bezier(.2,.8,.2,1) forwards; }
+.shield-throw.go svg { animation: shieldSpin 1.6s cubic-bezier(.2,.8,.2,1) forwards; }
+@keyframes shieldIn { 0% { opacity: 1; transform: translate(-90vw, 160px) scale(.6); } 55% { opacity: 1; transform: translate(10px, -20px) scale(1.05); }
+  70% { transform: translate(-30px, 10px); } 100% { opacity: 1; transform: none; } }
+@keyframes shieldSpin { 0% { transform: rotate(-1080deg); } 100% { transform: rotate(0); } }
+section.panel { position: relative; }
+/* 🔆 arc reactor */
+.reactor { position: fixed; right: 18px; bottom: 18px; z-index: 70; width: 78px; display: grid; justify-items: center; gap: 2px; }
+.reactor svg { width: 78px; height: 78px; }
+.reactor .r-case { fill: #0b0f14; stroke: #3a4552; stroke-width: 3; }
+.reactor .r-track { fill: none; stroke: #16202a; stroke-width: 6; }
+.reactor .r-fill { fill: none; stroke: #8fe3ff; stroke-width: 6; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .2s; filter: drop-shadow(0 0 6px #8fe3ff); }
+.reactor .r-coil { fill: #5a6a78; }
+.reactor .r-core { fill: #dff6ff; }
+.reactor.on .r-core { animation: core 2s ease-in-out infinite; filter: drop-shadow(0 0 10px #8fe3ff) drop-shadow(0 0 22px #4fc3ff); }
+.reactor.off .r-core { fill: #3a4552; }
+.reactor span { font-size: 10px; color: #8fe3ff; }
+@keyframes core { 50% { filter: drop-shadow(0 0 16px #8fe3ff) drop-shadow(0 0 34px #4fc3ff); } }
+@media (prefers-reduced-motion: reduce) { .shield-throw { opacity: 1; } }
+.shield-throw { top: 46px; }
