@@ -196,3 +196,44 @@ async def test_live_http_bounded_reducer_and_red_to_green_repair_with_real_b_run
     assert repair["verified_repair"] is True
     assert repair["loser_fail_count"] >= 2
     assert repair["winner_pass_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_reducer_namespace_accepts_reduce_names_with_uid_guarded_cleanup() -> None:
+    """Kind replay uses unique `reduce-*` namespaces instead of B's `lane-1..4`-only helper."""
+    from types import SimpleNamespace
+
+    from kubernetes.client.exceptions import ApiException
+
+    from reducer.runner_bridge import _reducer_namespace
+
+    class FakeCore:
+        def __init__(self) -> None:
+            self.created: list[str] = []
+            self.deleted: list[tuple[str, str | None]] = []
+            self.exists = False
+
+        def create_namespace(self, body: dict[str, Any], _request_timeout: int = 5) -> Any:
+            name = body["metadata"]["name"]
+            self.created.append(name)
+            self.exists = True
+            return SimpleNamespace(metadata=SimpleNamespace(name=name, uid="uid-reduce-1"))
+
+        def delete_namespace(self, name: str, body: Any = None, _request_timeout: int = 5) -> None:
+            uid = getattr(getattr(body, "preconditions", None), "uid", None)
+            self.deleted.append((name, uid))
+            self.exists = False
+
+        def read_namespace(self, name: str, _request_timeout: int = 5) -> Any:
+            if not self.exists:
+                raise ApiException(status=404)
+            return SimpleNamespace(metadata=SimpleNamespace(name=name, uid="uid-reduce-1"))
+
+    core = FakeCore()
+    async with _reducer_namespace(core, "reduce-1-init-01-abc123-b", cleanup_timeout_seconds=5.0) as ns:
+        assert ns == "reduce-1-init-01-abc123-b"
+        assert core.exists is True
+
+    assert core.created == ["reduce-1-init-01-abc123-b"]
+    assert core.deleted == [("reduce-1-init-01-abc123-b", "uid-reduce-1")]
+    assert core.exists is False

@@ -113,7 +113,7 @@
 - Built-in direct B bridges in `reducer/runner_bridge.py`:
   - `make_runner_replay_callable(run_phase_for_namespace)` wraps any namespace-aware `run_phase` in B's `runner.replay.load_recipe` + `replay`.
   - `local_http_replay_callable()` runs zero-mock live localhost HTTP replays through A's `SampleServiceController` + B's `runner.traffic` + `runner.sample_service.collect_service_evidence` + `runner.replay.replay` (verified end-to-end: reduces 8 requests -> 1 request, concurrency 8 -> 1, window 2400 ms -> 50 ms, and proves red-to-green `prestop_sleep` FAIL -> `sleep_then_drain` 3/3 PASS).
-  - `kind_replay_callable()` runs live `kind` replays through B's `runner.namespace.rehearsal_namespace` + `runner.kube_rollout.observe_rollout` + `runner.endpoints.EndpointObserver` + `runner.sample_service.PodLogCapture` + A's `KubernetesDeploymentAdapter` over the ClusterIP Service.
+  - `kind_replay_callable()` runs live `kind` replays through B's `runner.replay.replay` + `runner.kube_rollout.observe_rollout` + `runner.endpoints.EndpointObserver` + `runner.sample_service.PodLogCapture` + A's `KubernetesDeploymentAdapter` in fresh UID-guarded `reduce-*` namespaces over the ClusterIP Service.
   - `build_reproducible_failing_recipe(image_digest=...)` / `--generate-failing-recipe` produces a strict non-synthetic (`synthetic: false`, real `image_digest`) failing recipe accepted by B's `load_recipe` for the offline fix demo and B12.
 - Every candidate is checked against the rules of B's `load_recipe` before a replay is spent. `candidate_fewer_requests` uses mode-aware ranking (`rollout_offset_ms + prestop_sleep_ms` for `prestop_sleep`) so the failing long requests are retained first.
 - The reducer only lowers `concurrency`. `max_connections` and `max_keepalive_connections` are the frozen keep-alive policy (C1) and never change.
@@ -184,14 +184,25 @@ make check
 
 **Verified locally on `a/live-integration-and-hardening` (rebased on `origin/main` `8c582c8`, 26 Nov):**
 - `make check` and `bash -n deploy/*.sh`: all green.
-- `.venv/bin/pytest -q -p no:asyncio tests/service tests/reducer tests/runner tests/experiments`: **177 passed, 25 subtests passed** (51 A + 44 B + 82 C in one env, CI no-asyncio mode):
-  - All 4 shutdown modes over real HTTP/1.1, pooled & non-pooled keep-alive drain (`aiohttp` + `httpx`), clamping, drain deadline, fallbacks, manifest invariants, Secret `ser.*` hygiene, reducer budgets & mode-aware candidate ranking.
+- `.venv/bin/pytest -q -p no:asyncio tests/service tests/reducer tests/runner tests/experiments`: **178 passed, 25 subtests passed** (52 A + 44 B + 82 C in one env, CI no-asyncio mode):
+  - All 4 shutdown modes over real HTTP/1.1, pooled & non-pooled keep-alive drain (`aiohttp` + `httpx`), clamping, drain deadline, fallbacks, manifest invariants, Secret `ser.*` hygiene, reducer budgets, mode-aware candidate ranking, and UID-guarded `reduce-*` namespace cleanup.
   - A's preStop bridge against C's merged `flagsmith_integration.adapter.PolicyAdapter` (`flagsmith==6.7.0`): all 15 synthetic fixture cases match, live SDK local-evaluation flag-flip + `$flag_exposure` flush passes against `FakeFlagsmith`, and stdout JSONL reconciles cleanly in B's real `runner.sample_service.collect_service_evidence()`.
   - Zero-mock live-HTTP `BoundedReducer(local_http_replay_callable)` against real `SampleServiceController` + real B `runner.traffic` + real B `runner.replay.replay`: reduces 8 -> 1 request, concurrency 8 -> 1, window 2400 -> 50 ms, and passes red-to-green repair verification (`prestop_sleep` 3/3 FAIL -> `sleep_then_drain` 3/3 PASS).
   - `rehearse_local.py`: `all_checks_passed: true` in ~1.06 s.
-- **Root cause fixed for Karthik's Issue #7 #6 pooled finding:** In `573159b`, Karthik observed `sleep_then_drain` non-pooled `85/85` vs pooled `81/85` (4 `ServerDisconnectedError`s) on kind because `/work` did not send `Connection: close` during `prestop_sleep`, leaving 4 FIFO pooled sockets pinned to the old pod until `SIGTERM` closed them. Fixed in `sample_service/app.py` (`closing_keepalive=True` at `preStop` for draining modes) and `tests/service/rehearse_kind.py` (`build_keepalive_comparison` now requires `zero_client_failures` for `sleep_then_drain`).
 
-**Verified on local kind (26 Nov prior to pooled fix, `tests/service/rehearse_kind.py`, kind v0.33.0, node v1.31.2):**
+**Verified live on local kind after A06 pooled fix & `_reducer_namespace` fix (`dr-doom-sample:local`, kind v0.33.0, node v1.31.2, 26 Nov):**
+- **Gate 1b (`rehearse_kind.py --mode sleep_then_drain --keepalive compare --namespace lane-1`):**
+  - Fixed Karthik's Issue #7 #6 pooled finding (previously `81/85` with 4 `ServerDisconnectedError` drops on `573159b` because `/work` did not send `Connection: close` during `prestop_sleep`).
+  - **Non-pooled:** **`85/85`** (`0` failures, all 5 long requests `200`, `prestop_sleep=12.00 s`, `drain=7.75 s`, guardrail `23.36 s`, whole rehearsal `29.55 s`, `reconciliation_clean: true`).
+  - **Pooled (`keepalive_timeout=60` + 4 warmup connections):** **`85/85`** (**`0` failures**, all 5 long requests `200`, `7` responses from old pod sent `Connection: close` cleanly shedding pooled sockets before `SIGTERM`, `idle_connections_closed=1`, `prestop_sleep=12.00 s`, `drain=8.11 s`, guardrail `23.96 s`, whole rehearsal `30.49 s`, `reconciliation_clean: true`).
+  - Result: **`keepalive_contract_verified: true`**, **`long_requests_drained: true`**, **`zero_client_failures: true`**.
+- **Live `kind` A ↔ B replay bridge (`reducer.runner_bridge.kind_replay_callable`, non-synthetic `failing-recipe.json` with real digest `sha256:c92651b5...`):**
+  - Fixed `INCONCLUSIVE: invalid_or_unavailable_evidence` caused by calling B's `lane-1..4`-only `rehearsal_namespace` on `reduce-*` namespaces by adding UID-guarded `_reducer_namespace`.
+  - Parallel live `kind` verification through ClusterIP Service + B's `runner.replay.replay`:
+    - `prestop_sleep` (`reduce-1-smoke-loser`): baseline `8/8` -> rollout `7/8` (`1` dropped, guardrail `15829 ms`) -> **`FAIL` (`failure_predicate_matched`)**.
+    - `sleep_then_drain` (`reduce-2-smoke-winner`): baseline `8/8` -> rollout `8/8` (`0` dropped, guardrail `17826 ms`) -> **`PASS` (`all_requests_completed`)**.
+
+**Verified on local kind (earlier Gate 1 per-mode baseline, `tests/service/rehearse_kind.py`, kind v0.33.0, node v1.31.2):**
 - `deploy/kind_setup.sh` and `deploy/build_image.sh` work end to end; the build context is 76 kB (the dockerignore keeps `.env`, `.venv` and `.git` out) and the image contains only `sample_service/` and `flagsmith_integration/`.
 - Real graceful rollouts with an in-cluster client going through the ClusterIP Service, old-pod evidence followed live, every client outcome reconciled with server evidence (0 mismatches in all runs). Workload: 80 short 300 ms requests every 250 ms plus 5 long requests (4/9/14/18/24 s); rollout patched 2 s after traffic starts.
 
@@ -207,12 +218,10 @@ make check
 - C's SDK adapter inside the container (PR #6, offline environment document): identities `lab-short-0001/0003/0005` applied `drain_then_exit`, `sleep_then_drain` and `prestop_sleep` (variant key `control`), no fallbacks, and C's `policy_decision` lines appear in pod logs.
 - One rehearsal of this workload takes 24–30 s end to end (deploy to rollout done and client finished); B's separate-profile pilot recorded 62.68 s (`short_api` x4 lanes) and 77.41 s (`long_requests` x4 lanes) including cleanup.
 
-**Remaining live-cluster checks (require Docker Desktop running + Jayaram's private `lab-short` key in `.env`):**
-1. Rebuild `dr-doom-sample:local` from `a/live-integration-and-hardening` (`./deploy/build_image.sh`) so C's merged `flagsmith_integration/` and the A06 pooled keep-alive fix are inside the container.
-2. Re-run `rehearse_kind.py --mode sleep_then_drain --keepalive compare --namespace lane-1` on kind to confirm pooled jumps from `81/85` (4 disconnects) to `85/85` (`zero_client_failures: true`).
-3. Run `rehearse_kind.py --mode live-flip --namespace demo --prompt-before-flip` against Jayaram's `lab-short` Flagsmith environment once Deepak completes his live check on Jayaram's org, and hand the measured timing + flag-flip proof to D (`@JSSriJayaram`) to close Gate 1.
-4. Capture/reduce a live failing recipe on kind with `python -m reducer --replay-adapter kind --verify-repair` (B12 / Gate 3) and pair with D on the Gate 3 second-laptop `make demo-offline` / `make demo` verification.
-5. Verify live exposure recording against Flagsmith cloud with C (C04) once C06 creates the experiment.
+**Remaining live-cluster checks (require Jayaram's private `lab-short` `ser.*` key in `.env`):**
+1. Run `rehearse_kind.py --mode live-flip --namespace demo --prompt-before-flip` against Jayaram's `lab-short` Flagsmith environment once Jayaram shares the key privately and Deepak finishes his live check on Jayaram's org, then hand the measured timing + flag-flip proof to D (`@JSSriJayaram`) to close Gate 1.
+2. Run full live `kind` reduction (`python -m reducer --recipe artifacts/failing-recipe.json --replay-adapter kind --verify-repair --winning-mode sleep_then_drain`) for Gate 3 / B12 and pair with D on the Gate 3 second-laptop `make demo-offline` / `make demo` verification.
+3. Verify live exposure recording against Flagsmith cloud with C (C04) once C06 creates the experiment.
 
 ## 6. Agent Board (`tools/board`) Usage
 

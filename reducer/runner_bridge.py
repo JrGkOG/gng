@@ -7,8 +7,8 @@ Provides:
    B's real `runner.traffic` + `runner.sample_service.collect_service_evidence` + `runner.replay`
    (zero mocks; useful for fast offline verification and CI).
 3. `kind_replay_callable`: runs B's real `runner.replay` against A's pinned sample image on a
-   real local `kind` cluster through the ClusterIP Service, creating a fresh namespace per phase
-   via B's `runner.namespace.rehearsal_namespace` and observing rollouts via `runner.kube_rollout`.
+   real local `kind` cluster through the ClusterIP Service, creating a fresh UID-guarded
+   `reduce-*` namespace per phase and observing rollouts via `runner.kube_rollout`.
 4. `build_reproducible_failing_recipe`: builds a non-synthetic, `runner.replay.load_recipe`-valid
    failing recipe stamped with the real local image digest from `artifacts/image-digest.json`.
 """
@@ -16,12 +16,13 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import io
 import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -310,6 +311,70 @@ def local_http_replay_callable(
     return make_runner_replay_callable(_run_phase)
 
 
+@asynccontextmanager
+async def _reducer_namespace(
+    core: Any,
+    name: str,
+    *,
+    cleanup_timeout_seconds: float = 90.0,
+) -> AsyncIterator[str]:
+    """Create a fresh reducer namespace (`reduce-*`) and delete only the UID created here.
+
+    Note: B's `runner.namespace.rehearsal_namespace` restricts names to `lane-1..4` for scored
+    runs, whereas A14 requires unique fresh namespaces per reducer replay across `reduce-1..3`.
+    """
+    from kubernetes import client as k8s_client
+    from kubernetes.client.exceptions import ApiException
+
+    from deploy.manifests import build_namespace_manifest, validate_dns_label
+
+    validate_dns_label(name, "namespace")
+    if cleanup_timeout_seconds <= 0:
+        raise ValueError("cleanup_timeout_seconds must be positive")
+
+    body = build_namespace_manifest(name, lane_role="reducer")
+    creation = asyncio.create_task(
+        asyncio.to_thread(core.create_namespace, body=body, _request_timeout=5)
+    )
+    created = None
+    try:
+        created = await asyncio.shield(creation)
+        yield name
+    finally:
+        if created is None and not creation.cancelled():
+            created = await creation
+        if created is not None:
+            uid = getattr(getattr(created, "metadata", None), "uid", None)
+            delete_opts = (
+                k8s_client.V1DeleteOptions(preconditions=k8s_client.V1Preconditions(uid=uid))
+                if uid
+                else None
+            )
+            try:
+                await asyncio.to_thread(
+                    core.delete_namespace,
+                    name,
+                    body=delete_opts,
+                    _request_timeout=5,
+                )
+            except ApiException as error:
+                if error.status != 404:
+                    raise
+            deadline = time.monotonic() + cleanup_timeout_seconds
+            while time.monotonic() < deadline:
+                try:
+                    current = await asyncio.to_thread(core.read_namespace, name, _request_timeout=5)
+                except ApiException as error:
+                    if error.status != 404:
+                        raise
+                    break
+                if uid and getattr(getattr(current, "metadata", None), "uid", None) != uid:
+                    break
+                await asyncio.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+            else:
+                raise TimeoutError(f"reducer namespace cleanup did not complete: {name}")
+
+
 def kind_replay_callable(
     *,
     image_name: str = "dr-doom-sample:local",
@@ -318,9 +383,8 @@ def kind_replay_callable(
 ) -> Callable[[dict[str, Any], str], Awaitable[Any]]:
     """Live local `kind` replay callable using A's DeploymentAdapter and B's runner.replay (A14/A15/B12).
 
-    Each phase (`baseline` then `rollout`) runs in its own fresh namespace managed by B's
-    `runner.namespace.rehearsal_namespace` and sends traffic from an in-cluster pod through the
-    real ClusterIP Service.
+    Each phase (`baseline` then `rollout`) runs in its own fresh `reduce-*` namespace with
+    UID-guarded teardown and sends traffic from an in-cluster pod through the real ClusterIP Service.
     """
 
     async def _run_phase(recipe: Any, with_rollout: bool, namespace: str) -> Any:
@@ -330,7 +394,6 @@ def kind_replay_callable(
         from runner.endpoints import EndpointObserver
         from runner.evidence import RequestObservation, RequestOutcome
         from runner.kube_rollout import observe_rollout
-        from runner.namespace import rehearsal_namespace
         from runner.rehearsal import RehearsalEvidence, RolloutEvidence
         from runner.sample_service import PodLogCapture
         from runner.traffic import TimedObservation
@@ -365,7 +428,7 @@ def kind_replay_callable(
             }
         )
 
-        async with rehearsal_namespace(core, phase_ns, cleanup_timeout_seconds=90):
+        async with _reducer_namespace(core, phase_ns, cleanup_timeout_seconds=90):
             target = await asyncio.to_thread(
                 deployer.deploy,
                 DeploymentRequest(

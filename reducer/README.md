@@ -23,7 +23,7 @@ Bounded failure-inducing workload reducer built against Person B's replay contra
 Built-in replay adapters via `--replay-adapter`:
 - `synthetic` — Deterministic in-memory fixture (`SyntheticReplayCallable`) for quick unit/CLI smoke.
 - `local-http` — Zero-mock localhost bridge (`local_http_replay_callable`): runs A's real `SampleServiceController` + B's real `runner.traffic`, `runner.sample_service.collect_service_evidence`, and `runner.replay.replay`.
-- `kind` — Live `kind` cluster bridge (`kind_replay_callable`): runs B's real `runner.replay.replay`, `runner.namespace.rehearsal_namespace`, `runner.kube_rollout.observe_rollout`, `runner.endpoints.EndpointObserver`, and `runner.sample_service.PodLogCapture` against A's pinned sample image through the ClusterIP Service.
+- `kind` — Live `kind` cluster bridge (`kind_replay_callable`): runs B's real `runner.replay.replay`, `runner.kube_rollout.observe_rollout`, `runner.endpoints.EndpointObserver`, and `runner.sample_service.PodLogCapture` against A's pinned sample image in fresh UID-guarded `reduce-*` namespaces through the ClusterIP Service.
 - `module:callable` — Any custom B replay wrapper.
 
 ## Quick Run
