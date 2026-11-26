@@ -159,7 +159,7 @@ function CursorGlow() {
 }
 
 function Marquee() {
-  const text = "SIMULATED TRAFFIC ✶ NOT REAL USERS ✶ SAMPLE SERVICE ON KIND ✶ ";
+  const text = "📻 NOW PLAYING · SIMULATED TRAFFIC FM ✶ NOT REAL USERS ✶ SAMPLE SERVICE ON KIND ✶ STAY TUNED FOR THE ROLLOUT ✶ ";
   return (
     <div className="marquee" role="note" aria-label="Simulated traffic: generated requests against a sample service, not real users.">
       <div className="marquee-track" aria-hidden>{text.repeat(6)}</div>
@@ -192,6 +192,47 @@ const Sunset = () => (
   </svg>
 );
 
+/** 0–5 stars that light up as requests get lost. */
+function Wanted({ lost, total }: { lost: number; total: number }) {
+  const stars = total === 0 ? 0 : lost === 0 ? 0 : Math.min(5, Math.ceil((lost / total) * 10));
+  return (
+    <div className={`wanted ${stars ? "hot" : ""}`} aria-label={`${stars} of 5 heat stars: ${lost} of ${total} requests lost`}>
+      {[0, 1, 2, 3, 4].map((i) => <span key={i} className={i < stars ? "on" : ""} style={{ animationDelay: `${i * 120}ms` }}>★</span>)}
+      <small className="mono">heat</small>
+    </div>
+  );
+}
+
+/** Corner radar: one blip per pod in the run; deleted pods fade out. */
+function Radar({ run }: { run: RunRecord }) {
+  const pods = [...new Set(run.pod_events.map((e) => e.pod_uid))];
+  const gone = new Set(run.pod_events.filter((e) => e.kind === "deleted").map((e) => e.pod_uid));
+  return (
+    <div className="radar" aria-label={`${pods.length} pods, ${gone.size} removed`}>
+      <div className="sweep" />
+      {pods.map((uid, i) => {
+        const a = (i / Math.max(1, pods.length)) * Math.PI * 2 + 0.6, r = 28 + (i % 2) * 14;
+        return <i key={uid} className={gone.has(uid) ? "gone" : ""} style={{ left: `${50 + Math.cos(a) * r}%`, top: `${50 + Math.sin(a) * r}%` }} title={uid} />;
+      })}
+      <span className="mono">{pods.length - gone.size}/{pods.length} pods</span>
+    </div>
+  );
+}
+
+/** Banner that slams in once when the verdict scrolls into view. */
+function Slam({ text, tone }: { text: string; tone: "good" | "bad" | "meh" }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) { el.classList.add("go"); document.body.classList.add("shake"); setTimeout(() => document.body.classList.remove("shake"), 450); io.disconnect(); }
+    }, { threshold: 0.6 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <div ref={ref} className={`slam ${tone}`}><span>{text}</span></div>;
+}
+
 function Hero({ runs }: { runs: RunSummary[] }) {
   const total = runs.reduce((n, r) => n + r.requests_total, 0);
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
@@ -203,6 +244,7 @@ function Hero({ runs }: { runs: RunSummary[] }) {
         <span className="line"><span>Every rollout <em className="neon">drops</em> someone.</span></span>
         <span className="line"><span className="outline">Find who.</span></span>
       </h1>
+      <Wanted lost={lost} total={total} />
       <div className="stats">
         <Stat label="runs" value={runs.length} />
         <Stat label="requests offered" value={total} />
@@ -261,6 +303,10 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
       <p className="mono">{r.profile} → <span style={{ color: "var(--c)" }}>{r.assigned_mode}</span></p>
       <div className="bar"><i style={{ width: `${ok * 100}%` }} /></div>
       <p className="mono small">{r.requests_completed} ok · {r.requests_failed} failed · {r.requests_unobserved} not observed</p>
+      <ul className="objectives mono">
+        <li className={r.requests_failed + r.requests_unobserved === 0 ? "done" : "fail"}>Keep every request alive</li>
+        <li className={r.state === "completed" ? "done" : r.state === "error" ? "fail" : ""}>Finish the rollout</li>
+      </ul>
     </button>
   );
 }
@@ -270,7 +316,9 @@ function Timeline({ run }: { run: RunRecord }) {
   const seen = rows.filter((t) => t.offset_ms !== null).map((t) => t.offset_ms as number);
   const max = Math.max(1, ...seen);
   return (
-    <section className="panel reveal">
+    <section className="panel reveal cinematic" key={run.run_id}>
+      <div className="letterbox top" /><div className="letterbox bottom" />
+      <Radar run={run} />
       <div className="panel-head">
         <h2><span className="num">02</span> Timeline <em>{run.run_id}</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
@@ -302,6 +350,8 @@ function Profile({ p }: { p: ProfileResult }) {
   const most = Math.max(1, ...p.arms.map((a) => a.runs));
   return (
     <article className="profile electric">
+      <Slam text={p.decision === "winner" ? `${p.profile}: winner found` : p.decision === "inconclusive" ? `${p.profile}: inconclusive` : `${p.profile}: ${p.decision}`}
+        tone={p.decision === "winner" ? "good" : p.decision === "unavailable" ? "bad" : "meh"} />
       <div className="verdict" data-d={p.decision}>
         <span className="mono small">{p.profile}</span>
         <strong aria-label={p.decision}><Letters text={p.decision} /></strong>

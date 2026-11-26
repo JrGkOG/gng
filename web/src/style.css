@@ -246,3 +246,49 @@ h2 { font-family: var(--serif); text-transform: uppercase; font-style: italic; l
 .cur-dot { background: #ffe14d; }
 @media (prefers-reduced-motion: reduce) { .sunset .sea rect, .sunset .palms { animation: none; } }
 h1 em.neon { color: #ff2e88; -webkit-text-stroke: 2px #fff4ec; text-shadow: 5px 5px 0 #2b0b4a, 0 0 28px rgba(255,46,136,.8); }
+
+/* 🎮 open-world HUD theme (original) */
+.wanted { display: flex; align-items: center; gap: 6px; margin-top: 28px; }
+.wanted span { font-size: 30px; color: transparent; -webkit-text-stroke: 1.5px #fff4ec; text-shadow: 3px 3px 0 #2b0b4a; }
+.wanted span.on { color: #ffe14d; animation: starPop .5s cubic-bezier(.3,1.7,.5,1) both, starBlink 1s steps(2) .8s infinite; }
+@keyframes starPop { from { transform: scale(0) rotate(-90deg); } }
+@keyframes starBlink { 50% { color: #ff2e88; } }
+.wanted small { margin-left: 8px; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: #ffe9f3; }
+
+.objectives { list-style: none; padding: 0; margin: 12px 0 0; font-size: 11px; display: grid; gap: 4px; }
+.objectives li::before { content: "◻"; margin-right: 8px; color: var(--muted); }
+.objectives li.done { color: #9dffb0; } .objectives li.done::before { content: "✔"; color: #9dffb0; }
+.objectives li.fail { color: var(--red); text-decoration: line-through; } .objectives li.fail::before { content: "✖"; color: var(--red); }
+
+.cinematic { position: relative; }
+.letterbox { position: absolute; left: calc(-1 * clamp(16px, 4vw, 56px)); right: calc(-1 * clamp(16px, 4vw, 56px)); height: 48px; background: #000; z-index: 5; pointer-events: none; }
+.letterbox.top { top: 0; animation: lbTop 1.4s cubic-bezier(.7,0,.2,1) forwards; }
+.letterbox.bottom { bottom: 0; animation: lbBot 1.4s cubic-bezier(.7,0,.2,1) forwards; }
+@keyframes lbTop { 0%, 40% { transform: none; } 100% { transform: translateY(-100%); opacity: 0; } }
+@keyframes lbBot { 0%, 40% { transform: none; } 100% { transform: translateY(100%); opacity: 0; } }
+
+.radar { position: absolute; right: 0; top: 48px; width: 120px; height: 120px; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle, rgba(45,226,230,.12) 0 30%, transparent 31% 60%, rgba(45,226,230,.08) 61%), #0c1622;
+  border: 3px solid #12041f; box-shadow: 0 0 0 2px #2de2e6, 0 8px 24px rgba(0,0,0,.5); }
+.radar .sweep { position: absolute; inset: 0; background: conic-gradient(from 0deg, rgba(45,226,230,.45), transparent 25%); animation: sweep 2.4s linear infinite; }
+@keyframes sweep { to { transform: rotate(360deg); } }
+.radar i { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: #ffe14d; box-shadow: 0 0 8px #ffe14d; animation: blip 1.2s ease-in-out infinite; }
+.radar i.gone { background: var(--red); box-shadow: none; animation: fadeOut 2.5s 1s forwards; }
+@keyframes blip { 50% { transform: scale(1.5); } }
+@keyframes fadeOut { to { opacity: .15; transform: scale(.5); } }
+.radar span { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; font-size: 10px; color: #2de2e6; }
+.cinematic .panel-head { padding-right: 140px; }
+
+.slam { overflow: hidden; margin: -8px 0 18px; }
+.slam span { display: inline-block; font: italic 400 clamp(22px, 3.4vw, 40px)/1 var(--serif); text-transform: uppercase; letter-spacing: .03em;
+  padding: 8px 22px; transform: translateX(-110%) skewX(-12deg); opacity: 0; text-shadow: 3px 3px 0 #12041f; }
+.slam.good span { background: linear-gradient(90deg, #22c55e, #9dffb0); color: #fff; }
+.slam.meh span { background: linear-gradient(90deg, #ff8a3d, #ffe14d); color: #12041f; text-shadow: none; }
+.slam.bad span { background: linear-gradient(90deg, #ff3b3b, #ff2e88); color: #fff; }
+.slam.go span { animation: slamIn .55s cubic-bezier(.2,1.4,.3,1) forwards; }
+@keyframes slamIn { 0% { transform: translateX(-110%) skewX(-12deg); opacity: 1; } 70% { transform: translateX(4%) skewX(-12deg) scale(1.05); } 100% { transform: skewX(-12deg); opacity: 1; } }
+body.shake main { animation: shake .45s cubic-bezier(.36,.07,.19,.97); }
+@keyframes shake { 20%, 60% { transform: translate(-6px, 2px); } 40%, 80% { transform: translate(6px, -2px); } }
+
+@media (max-width: 700px) { .radar { width: 84px; height: 84px; } .cinematic .panel-head { padding-right: 96px; } }
+@media (prefers-reduced-motion: reduce) { .slam span { transform: none; opacity: 1; } .letterbox { display: none; } }
