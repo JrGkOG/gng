@@ -1,0 +1,114 @@
+"""Offline unit tests for Gate 1b keep-alive comparison logic in rehearse_kind.py (A06)."""
+
+from __future__ import annotations
+
+from tests.service.rehearse_kind import (
+    CLIENT,
+    build_keepalive_comparison,
+    reconcile_rehearsal_result,
+)
+
+
+def _sample_evidence(mode: str, *, idle_closed: int, conn_close_sent: bool) -> list[dict]:
+    return [
+        {"event": "service_started"},
+        {"event": "prestop_received"},
+        {
+            "event": "shutdown_mode_applied",
+            "applied_mode": mode,
+            "variant": mode,
+            "evaluation_source": "forced_replay",
+            "exposure_status": "forced_no_exposure",
+            "fallback_reason": None,
+        },
+        {"event": "sigterm_received"},
+        {"event": "stop_accepting_started", "idle_connections_closed": idle_closed},
+        {
+            "event": "request_completed",
+            "request_id": "long-18s",
+            "http_status": 200,
+            "aborted": False,
+            "connection_close_sent": conn_close_sent,
+        },
+        {"event": "drain_completed", "actual_drain_ms": 8200.0, "timed_out": False},
+        {"event": "process_exiting"},
+    ]
+
+
+def test_reconcile_separates_warmup_and_counts_connection_close_a06() -> None:
+    rows = [
+        {"id": "warmup-00", "status": 200, "pod": "old-uid", "conn_hdr": None, "warmup": True},
+        {"id": "warmup-01", "status": 200, "pod": "old-uid", "conn_hdr": None, "warmup": True},
+        {"id": "short-000", "status": 200, "pod": "new-uid", "conn_hdr": None, "warmup": False},
+        {"id": "long-18s", "status": 200, "pod": "old-uid", "conn_hdr": "close", "warmup": False},
+    ]
+    res = reconcile_rehearsal_result(
+        mode="sleep_then_drain",
+        keepalive_mode="pooled",
+        namespace="lane-1",
+        run_id="g1-sleep-then-drain-ka",
+        image="dr-doom-sample:local",
+        old_pod_uid="old-uid",
+        wall_start=1_700_000_000.0,
+        durations_s={"whole_rehearsal": 24.5},
+        client_rows=rows,
+        evidence=_sample_evidence("sleep_then_drain", idle_closed=2, conn_close_sent=True),
+    )
+
+    assert res["client"]["warmup_sent"] == 2
+    assert res["client"]["warmup_completed"] == 2
+    assert res["client"]["sent"] == 2
+    assert res["client"]["completed"] == 2
+    assert res["client"]["failed"] == 0
+    assert res["client"]["connection_close_responses_from_old_pod"] == 1
+    assert res["server_old_pod"]["idle_connections_closed"] == 2
+    assert res["server_old_pod"]["connection_close_sent_count"] == 1
+    assert res["reconciliation"]["client_ok_missing_in_old_pod_evidence"] == []
+    assert res["reconciliation"]["server_aborted_but_client_ok"] == []
+
+
+def test_gate1b_keepalive_comparison_passes_when_both_clean_and_pooled_drains() -> None:
+    np_rows = [{"id": "long-18s", "status": 200, "pod": "old-np", "conn_hdr": "close", "warmup": False}]
+    ka_rows = [
+        {"id": "warmup-00", "status": 200, "pod": "old-ka", "conn_hdr": None, "warmup": True},
+        {"id": "long-18s", "status": 200, "pod": "old-ka", "conn_hdr": "close", "warmup": False},
+    ]
+
+    non_pooled = reconcile_rehearsal_result(
+        mode="sleep_then_drain",
+        keepalive_mode="non-pooled",
+        namespace="lane-1",
+        run_id="g1-np",
+        image="dr-doom-sample:local",
+        old_pod_uid="old-np",
+        wall_start=1_700_000_000.0,
+        durations_s={"whole_rehearsal": 24.0},
+        client_rows=np_rows,
+        evidence=_sample_evidence("sleep_then_drain", idle_closed=0, conn_close_sent=True),
+    )
+    pooled = reconcile_rehearsal_result(
+        mode="sleep_then_drain",
+        keepalive_mode="pooled",
+        namespace="lane-1",
+        run_id="g1-ka",
+        image="dr-doom-sample:local",
+        old_pod_uid="old-ka",
+        wall_start=1_700_000_030.0,
+        durations_s={"whole_rehearsal": 25.0},
+        client_rows=ka_rows,
+        evidence=_sample_evidence("sleep_then_drain", idle_closed=3, conn_close_sent=True),
+    )
+
+    report = build_keepalive_comparison(non_pooled, pooled)
+    assert report["gate"] == "Gate 1b (A06)"
+    assert report["keepalive_contract_verified"] is True
+    assert report["comparison"]["pooled"]["idle_connections_closed"] == 3
+    assert report["comparison"]["pooled"]["connection_close_responses_from_old_pod"] == 1
+    assert report["comparison"]["non_pooled"]["reconciliation_clean"] is True
+
+
+def test_client_script_supports_both_pooled_and_non_pooled_connectors() -> None:
+    assert "force_close=False" in CLIENT
+    assert "force_close=True" in CLIENT
+    assert "keepalive_timeout=60" in CLIENT
+    assert "warmup-" in CLIENT

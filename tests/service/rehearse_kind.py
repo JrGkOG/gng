@@ -1,4 +1,4 @@
-"""Gate 1 service-half rehearsal on a real local kind cluster (A05, A10, A11, A12).
+"""Gate 1 & Gate 1b service-half rehearsal on a real local kind cluster (A05, A06, A10, A11, A12).
 
 One rehearsal:
 1. deploy the sample service through A's `deploy.adapter.KubernetesDeploymentAdapter`
@@ -14,13 +14,22 @@ Modes: `none` (demo baseline), `prestop_sleep`, `sleep_then_drain`, `drain_then_
 via FORCE_MODE in `replay` context: lifecycle evidence, not flag evaluation), and `sdk` (C's
 adapter in offline mode from a Flagsmith environment document; needs an image built with PR #6).
 
-The client uses aiohttp POST without keep-alive: aiohttp silently retries idempotent requests
-(GET) once after a dropped connection, which would hide exactly the drops being measured.
+Keep-alive modes (Gate 1b / A06):
+- `non-pooled` (default): `aiohttp.TCPConnector(force_close=True, limit=0)` — one TCP connection per request.
+- `pooled`: `aiohttp.TCPConnector(force_close=False, limit=0, keepalive_timeout=60)` with a
+  pre-rollout warmup burst that establishes warm idle HTTP/1.1 keep-alive connections so we verify
+  `Connection: close` on draining responses and `idle_connections_closed` without dropping active work.
+- `compare`: runs both `non-pooled` and `pooled` sequentially and emits a Gate 1b comparison report.
+
+The client uses aiohttp POST: aiohttp silently retries idempotent requests (GET) once after a
+dropped connection, which would hide exactly the drops being measured.
 
 Prerequisites: `deploy/kind_setup.sh` and `deploy/build_image.sh` (image loaded into kind).
 
-Examples (run lanes in parallel to also check lane isolation):
+Examples:
     .venv/bin/python tests/service/rehearse_kind.py --mode none --namespace lane-1
+    .venv/bin/python tests/service/rehearse_kind.py --mode sleep_then_drain --keepalive compare --namespace lane-1
+    .venv/bin/python tests/service/rehearse_kind.py --mode drain_then_exit --keepalive compare --namespace lane-2
     .venv/bin/python tests/service/rehearse_kind.py --mode sdk --namespace lane-2 \
         --image dr-doom-sample:gate1-pr6 --identity lab-short-0001 \
         --sdk-offline flagsmith_integration/fixtures/environment.lab-short.synthetic.json
@@ -36,6 +45,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 if str(ROOT_DIR) not in sys.path:
@@ -47,9 +57,14 @@ from deploy.adapter import DeploymentRequest, KubernetesDeploymentAdapter, _pars
 
 CLIENT = r'''
 import asyncio, json, sys, time, aiohttp
-URL = sys.argv[1]; SCHEDULE = json.loads(sys.argv[2])
-async def one(s, t0, r):
-    await asyncio.sleep(max(0, t0 + r["at"] / 1000 - time.monotonic()))
+URL = sys.argv[1]
+SCHEDULE = json.loads(sys.argv[2])
+KEEPALIVE = sys.argv[3] if len(sys.argv) > 3 else "non-pooled"
+POOLED = KEEPALIVE == "pooled"
+
+async def one(s, t0, r, warmup=False):
+    if not warmup:
+        await asyncio.sleep(max(0, t0 + r["at"] / 1000 - time.monotonic()))
     sent = round((time.monotonic() - t0) * 1000)
     try:
         # POST: aiohttp silently retries idempotent methods (GET) once after a dropped connection,
@@ -61,14 +76,26 @@ async def one(s, t0, r):
                    "conn_hdr": resp.headers.get("Connection")}
     except Exception as e:
         out = {"id": r["id"], "error": type(e).__name__, "detail": str(e)[:120]}
-    out.update(sent_ms=sent, done_ms=round((time.monotonic() - t0) * 1000), planned_ms=r["dur"])
+    out.update(sent_ms=sent, done_ms=round((time.monotonic() - t0) * 1000), planned_ms=r["dur"], warmup=warmup)
     print(json.dumps(out), flush=True)
+
 async def main():
-    print(json.dumps({"event": "client_start", "wall": time.time()}), flush=True)
-    t0 = time.monotonic()
-    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True, limit=0)) as s:
-        await asyncio.gather(*(one(s, t0, r) for r in SCHEDULE))
-    print(json.dumps({"event": "client_done"}), flush=True)
+    connector = (
+        aiohttp.TCPConnector(force_close=False, limit=0, keepalive_timeout=60)
+        if POOLED
+        else aiohttp.TCPConnector(force_close=True, limit=0)
+    )
+    async with aiohttp.ClientSession(connector=connector) as s:
+        if POOLED:
+            # Establish warm idle keep-alive sockets to the old pod before traffic + rollout start.
+            t_warm = time.monotonic()
+            warm_reqs = [{"id": f"warmup-{i:02d}", "at": 0, "dur": 20} for i in range(4)]
+            await asyncio.gather(*(one(s, t_warm, r, warmup=True) for r in warm_reqs))
+        print(json.dumps({"event": "client_start", "wall": time.time(), "keepalive": KEEPALIVE}), flush=True)
+        t0 = time.monotonic()
+        await asyncio.gather(*(one(s, t0, r, warmup=False) for r in SCHEDULE))
+    print(json.dumps({"event": "client_done", "keepalive": KEEPALIVE}), flush=True)
+
 asyncio.run(main())
 '''
 
@@ -78,13 +105,186 @@ ROLLOUT_AT_S = 2.0
 SCHEDULE = [{"id": f"short-{i:03d}", "at": i * 250, "dur": 300} for i in range(80)]
 SCHEDULE += [{"id": f"long-{d // 1000:02d}s", "at": 1000, "dur": d} for d in (4000, 9000, 14000, 18000, 24000)]
 
+DRAINING_MODES = frozenset({"sleep_then_drain", "drain_then_exit"})
 
-def run(args: argparse.Namespace) -> dict:
+
+def reconcile_rehearsal_result(
+    *,
+    mode: str,
+    keepalive_mode: str,
+    namespace: str,
+    run_id: str,
+    image: str,
+    old_pod_uid: str,
+    wall_start: float,
+    durations_s: dict[str, Any],
+    client_rows: list[dict[str, Any]],
+    evidence: list[dict[str, Any]],
+    raw_lines: list[str] | None = None,
+) -> dict[str, Any]:
+    """Pure reconciliation helper shared by live kind runs and offline unit tests."""
+    warmup_rows = [r for r in client_rows if r.get("warmup")]
+    measured_rows = [r for r in client_rows if not r.get("warmup")]
+
+    ok = [r for r in measured_rows if r.get("status") == 200]
+    failed = [r for r in measured_rows if r.get("status") != 200]
+    fail_kinds: dict[str, int] = {}
+    for r in failed:
+        k = r.get("error") or f"http_{r.get('status')}"
+        fail_kinds[k] = fail_kinds.get(k, 0) + 1
+
+    conn_close_old_pod = [
+        r for r in ok
+        if r.get("pod") == old_pod_uid and str(r.get("conn_hdr") or "").lower() == "close"
+    ]
+
+    applied = next((e for e in evidence if e["event"] == "shutdown_mode_applied"), {})
+    order = [e["event"] for e in evidence if e["event"] not in ("request_accepted", "request_completed")]
+    ev = {e["event"]: e for e in evidence}
+    old_completed = {
+        e["request_id"]
+        for e in evidence
+        if e["event"] == "request_completed" and not e.get("aborted") and e.get("http_status") == 200
+    }
+    old_aborted = sorted(
+        e["request_id"]
+        for e in evidence
+        if e["event"] == "request_completed" and e.get("aborted")
+    )
+    conn_close_sent_count = sum(
+        1
+        for e in evidence
+        if e["event"] == "request_completed" and e.get("connection_close_sent") is True
+    )
+    client_ok_from_old = {r["id"] for r in ok if r.get("pod") == old_pod_uid}
+    stop_accepting = ev.get("stop_accepting_started", {})
+
+    result: dict[str, Any] = {
+        "mode": mode,
+        "keepalive_mode": keepalive_mode,
+        "namespace": namespace,
+        "run_id": run_id,
+        "image": image,
+        "old_pod_uid": old_pod_uid,
+        "wall_start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(wall_start)),
+        "durations_s": durations_s,
+        "client": {
+            "keepalive_mode": keepalive_mode,
+            "warmup_sent": len(warmup_rows),
+            "warmup_completed": sum(1 for r in warmup_rows if r.get("status") == 200),
+            "sent": len(measured_rows),
+            "completed": len(ok),
+            "failed": len(failed),
+            "failure_kinds": fail_kinds,
+            "failed_ids": sorted(r["id"] for r in failed),
+            "connection_close_responses_from_old_pod": len(conn_close_old_pod),
+            "long_requests": {
+                r["id"]: (r.get("status") or r.get("error"))
+                for r in measured_rows
+                if str(r.get("id", "")).startswith("long")
+            },
+        },
+        "server_old_pod": {
+            "applied_mode": applied.get("applied_mode"),
+            "variant": applied.get("variant"),
+            "evaluation_source": applied.get("evaluation_source"),
+            "exposure_status": applied.get("exposure_status"),
+            "fallback_reason": applied.get("fallback_reason"),
+            "lifecycle_order": order,
+            "prestop_sleep_actual_ms": ev.get("prestop_sleep_completed", {}).get("actual_ms"),
+            "idle_connections_closed": stop_accepting.get("idle_connections_closed"),
+            "connection_close_sent_count": conn_close_sent_count,
+            "drain_actual_ms": ev.get("drain_completed", {}).get("actual_drain_ms"),
+            "drain_timed_out": ev.get("drain_completed", {}).get("timed_out"),
+            "aborted_request_ids": old_aborted,
+            "exit_seen": "process_exiting" in ev,
+        },
+        "reconciliation": {
+            "client_ok_served_by_old_pod": len(client_ok_from_old),
+            "client_ok_missing_in_old_pod_evidence": sorted(client_ok_from_old - old_completed),
+            "server_aborted_but_client_ok": sorted(set(old_aborted) & {r["id"] for r in ok}),
+        },
+        "client_rows": measured_rows,
+    }
+    if mode == "sdk" and raw_lines is not None:
+        result["policy_decision_line_seen"] = any(l.startswith("policy_decision ") for l in raw_lines)
+    return result
+
+
+def build_keepalive_comparison(
+    non_pooled: dict[str, Any],
+    pooled: dict[str, Any],
+) -> dict[str, Any]:
+    """Build Gate 1b (A06) pooled vs non-pooled comparison summary."""
+    mode = str(pooled.get("mode") or non_pooled.get("mode"))
+
+    def _clean_reconciliation(res: dict[str, Any]) -> bool:
+        rec = res.get("reconciliation", {})
+        return (
+            not rec.get("client_ok_missing_in_old_pod_evidence")
+            and not rec.get("server_aborted_but_client_ok")
+        )
+
+    def _all_long_ok(res: dict[str, Any]) -> bool:
+        longs = res.get("client", {}).get("long_requests", {})
+        return bool(longs) and all(v == 200 for v in longs.values())
+
+    def _summarize(res: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "keepalive_mode": res.get("keepalive_mode"),
+            "durations_s": res.get("durations_s"),
+            "client_sent": res["client"]["sent"],
+            "client_completed": res["client"]["completed"],
+            "client_failed": res["client"]["failed"],
+            "failure_kinds": res["client"]["failure_kinds"],
+            "long_requests": res["client"]["long_requests"],
+            "connection_close_responses_from_old_pod": res["client"]["connection_close_responses_from_old_pod"],
+            "idle_connections_closed": res["server_old_pod"]["idle_connections_closed"],
+            "connection_close_sent_count": res["server_old_pod"]["connection_close_sent_count"],
+            "reconciliation_clean": _clean_reconciliation(res),
+        }
+
+    draining = mode in DRAINING_MODES
+    pooled_conn_close_seen = (
+        pooled["client"]["connection_close_responses_from_old_pod"] > 0
+        or pooled["server_old_pod"]["connection_close_sent_count"] > 0
+    )
+    pooled_idle_recorded = isinstance(pooled["server_old_pod"].get("idle_connections_closed"), int)
+
+    verified = (
+        _clean_reconciliation(non_pooled)
+        and _clean_reconciliation(pooled)
+        and (
+            (not draining)
+            or (_all_long_ok(non_pooled) and _all_long_ok(pooled) and pooled_conn_close_seen and pooled_idle_recorded)
+        )
+    )
+
+    return {
+        "schema_version": 1,
+        "gate": "Gate 1b (A06)",
+        "mode": mode,
+        "namespace": pooled.get("namespace"),
+        "keepalive_contract_verified": verified,
+        "comparison": {
+            "non_pooled": _summarize(non_pooled),
+            "pooled": _summarize(pooled),
+        },
+        "runs": {
+            "non_pooled": non_pooled,
+            "pooled": pooled,
+        },
+    }
+
+
+def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> dict[str, Any]:
     """Execute one rehearsal and return the reconciled result."""
     kube = KubernetesDeploymentAdapter(env_file=None)
     core = kube.core_v1
     ns, mode = args.namespace, args.mode
-    run_id = f"g1-{mode.replace('_', '-')}"[:30]
+    keepalive_mode = keepalive_override or args.keepalive
+    ka_tag = "ka" if keepalive_mode == "pooled" else "np"
+    run_id = f"g1-{mode.replace('_', '-')}-{ka_tag}"[:30].rstrip("-")
     t_start = time.monotonic()
     wall_start = time.time()
 
@@ -116,7 +316,7 @@ def run(args: argparse.Namespace) -> dict:
     old_name = kube.pod_names_by_uid(ns, run_id)[old_uid]
 
     # Follow the old pod live. For the SDK run also keep raw lines to see C's policy_decision line.
-    evidence: list[dict] = []
+    evidence: list[dict[str, Any]] = []
     raw_lines: list[str] = []
 
     def follow() -> None:
@@ -139,7 +339,7 @@ def run(args: argparse.Namespace) -> dict:
         metadata=client.V1ObjectMeta(name=client_name, labels={"app.kubernetes.io/part-of": "dr-doom"}),
         spec=client.V1PodSpec(restart_policy="Never", containers=[client.V1Container(
             name="client", image=args.image, image_pull_policy="Never",
-            command=["python", "-c", CLIENT, target.service_target, json.dumps(SCHEDULE)])])))
+            command=["python", "-c", CLIENT, target.service_target, json.dumps(SCHEDULE), keepalive_mode])])))
 
     # Wait for the client to start, then trigger the rollout ROLLOUT_AT_S later.
     deadline = time.monotonic() + 60
@@ -170,7 +370,7 @@ def run(args: argparse.Namespace) -> dict:
     rollout_done = time.monotonic()
 
     # Wait for the client to finish.
-    client_rows: list[dict] = []
+    client_rows: list[dict[str, Any]] = []
     while time.monotonic() - rollout_done < 60:
         log = core.read_namespaced_pod_log(client_name, ns)
         if "client_done" in log:
@@ -180,54 +380,27 @@ def run(args: argparse.Namespace) -> dict:
     follower.join(timeout=5)
     t_end = time.monotonic()
 
-    # --- Reconcile ---
-    ok = [r for r in client_rows if r.get("status") == 200]
-    failed = [r for r in client_rows if r.get("status") != 200]
-    fail_kinds: dict[str, int] = {}
-    for r in failed:
-        k = r.get("error") or f"http_{r.get('status')}"
-        fail_kinds[k] = fail_kinds.get(k, 0) + 1
-    applied = next((e for e in evidence if e["event"] == "shutdown_mode_applied"), {})
-    order = [e["event"] for e in evidence if e["event"] not in ("request_accepted", "request_completed")]
-    ev = {e["event"]: e for e in evidence}
-    old_completed = {e["request_id"] for e in evidence if e["event"] == "request_completed"
-                     and not e.get("aborted") and e.get("http_status") == 200}
-    old_aborted = sorted(e["request_id"] for e in evidence if e["event"] == "request_completed" and e.get("aborted"))
-    client_ok_from_old = {r["id"] for r in ok if r.get("pod") == old_uid}
-
-    result = {
-        "mode": mode, "namespace": ns, "run_id": run_id, "image": args.image,
-        "old_pod_uid": old_uid, "wall_start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(wall_start)),
-        "durations_s": {
-            "deploy_to_ready": round(t_ready - t_start, 2),
-            "patch_to_new_ready": round(new_ready_at - patch.patch_ack_monotonic, 2) if new_ready_at else None,
-            "patch_to_old_gone_and_new_ready": round(max(new_ready_at or 0, old_gone_at or 0) - patch.patch_ack_monotonic, 2)
-            if (new_ready_at and old_gone_at) else None,
-            "whole_rehearsal": round(t_end - t_start, 2),
-        },
-        "client": {"sent": len(client_rows), "completed": len(ok), "failed": len(failed), "failure_kinds": fail_kinds,
-                   "failed_ids": sorted(r["id"] for r in failed),
-                   "long_requests": {r["id"]: (r.get("status") or r.get("error")) for r in client_rows if r["id"].startswith("long")}},
-        "server_old_pod": {
-            "applied_mode": applied.get("applied_mode"), "variant": applied.get("variant"),
-            "evaluation_source": applied.get("evaluation_source"), "exposure_status": applied.get("exposure_status"),
-            "fallback_reason": applied.get("fallback_reason"),
-            "lifecycle_order": order,
-            "prestop_sleep_actual_ms": ev.get("prestop_sleep_completed", {}).get("actual_ms"),
-            "drain_actual_ms": ev.get("drain_completed", {}).get("actual_drain_ms"),
-            "drain_timed_out": ev.get("drain_completed", {}).get("timed_out"),
-            "aborted_request_ids": old_aborted,
-            "exit_seen": "process_exiting" in ev,
-        },
-        "reconciliation": {
-            "client_ok_served_by_old_pod": len(client_ok_from_old),
-            "client_ok_missing_in_old_pod_evidence": sorted(client_ok_from_old - old_completed),
-            "server_aborted_but_client_ok": sorted(set(old_aborted) & {r["id"] for r in ok}),
-        },
-        "client_rows": client_rows,
+    durations_s = {
+        "deploy_to_ready": round(t_ready - t_start, 2),
+        "patch_to_new_ready": round(new_ready_at - patch.patch_ack_monotonic, 2) if new_ready_at else None,
+        "patch_to_old_gone_and_new_ready": round(max(new_ready_at or 0, old_gone_at or 0) - patch.patch_ack_monotonic, 2)
+        if (new_ready_at and old_gone_at) else None,
+        "whole_rehearsal": round(t_end - t_start, 2),
     }
-    if mode == "sdk":
-        result["policy_decision_line_seen"] = any(l.startswith("policy_decision ") for l in raw_lines)
+
+    result = reconcile_rehearsal_result(
+        mode=mode,
+        keepalive_mode=keepalive_mode,
+        namespace=ns,
+        run_id=run_id,
+        image=args.image,
+        old_pod_uid=old_uid,
+        wall_start=wall_start,
+        durations_s=durations_s,
+        client_rows=client_rows,
+        evidence=evidence,
+        raw_lines=raw_lines if mode == "sdk" else None,
+    )
 
     # Cleanup this rehearsal's resources; delete the namespace too if this run created it.
     try:
@@ -251,25 +424,45 @@ def run(args: argparse.Namespace) -> dict:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Gate 1 service-half rehearsal on local kind (A12).")
+    ap = argparse.ArgumentParser(description="Gate 1 & Gate 1b service-half rehearsal on local kind (A06, A12).")
     ap.add_argument("--mode", required=True,
                     choices=["none", "prestop_sleep", "sleep_then_drain", "drain_then_exit", "sdk"])
+    ap.add_argument("--keepalive", default="non-pooled", choices=["non-pooled", "pooled", "compare"],
+                    help="HTTP/1.1 client connection policy (use 'compare' for Gate 1b pooled vs non-pooled proof)")
     ap.add_argument("--namespace", default="lane-1")
     ap.add_argument("--image", default="dr-doom-sample:local")
     ap.add_argument("--identity", default="svc-long_requests")
     ap.add_argument("--sdk-offline", help="Flagsmith environment document for --mode sdk")
-    ap.add_argument("--out", help="Result JSON path (default artifacts/gate1-kind-<mode>-<namespace>.json)")
+    ap.add_argument("--out", help="Result JSON path")
     args = ap.parse_args()
     if args.mode == "sdk" and not args.sdk_offline:
         ap.error("--mode sdk needs --sdk-offline <environment document>")
-    out = Path(args.out or ROOT_DIR / "artifacts" / f"gate1-kind-{args.mode}-{args.namespace}.json")
+
+    if args.keepalive == "compare":
+        out = Path(args.out or ROOT_DIR / "artifacts" / f"gate1b-keepalive-compare-{args.mode}-{args.namespace}.json")
+        non_pooled = run(args, keepalive_override="non-pooled")
+        pooled = run(args, keepalive_override="pooled")
+        report = build_keepalive_comparison(non_pooled, pooled)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({k: report[k] for k in ("gate", "mode", "namespace", "keepalive_contract_verified", "comparison")}, indent=2))
+        print(f"full result: {out}")
+        return
+
+    suffix = f"-{args.keepalive}" if args.keepalive != "non-pooled" else ""
+    out = Path(args.out or ROOT_DIR / "artifacts" / f"gate1-kind-{args.mode}{suffix}-{args.namespace}.json")
     result = run(args)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    summary = {k: result[k] for k in ("mode", "namespace", "durations_s", "reconciliation")}
-    summary["client"] = {k: result["client"][k] for k in ("sent", "completed", "failed", "failure_kinds")}
-    summary["server_old_pod"] = {k: result["server_old_pod"][k] for k in
-                                 ("applied_mode", "variant", "evaluation_source", "aborted_request_ids", "lifecycle_order")}
+    summary = {k: result[k] for k in ("mode", "keepalive_mode", "namespace", "durations_s", "reconciliation")}
+    summary["client"] = {
+        k: result["client"][k]
+        for k in ("keepalive_mode", "sent", "completed", "failed", "failure_kinds", "connection_close_responses_from_old_pod")
+    }
+    summary["server_old_pod"] = {
+        k: result["server_old_pod"][k]
+        for k in ("applied_mode", "variant", "evaluation_source", "idle_connections_closed", "connection_close_sent_count", "aborted_request_ids", "lifecycle_order")
+    }
     print(json.dumps(summary, indent=2))
     print(f"full result: {out}")
 
