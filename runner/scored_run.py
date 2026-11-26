@@ -1,8 +1,9 @@
 """Compose the runner-owned pieces with the service and Flagsmith adapters."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
+from uuid import uuid4
 
 import httpx
 
@@ -92,6 +93,21 @@ class FrozenRun:
 class FrozenBatch:
     protocol_id: str
     runs: tuple[FrozenRun, ...]
+
+
+def build_frozen_batch(
+    protocol_id: str,
+    workloads: Iterable[tuple[WorkloadPlan, ClientSettings]],
+) -> FrozenBatch:
+    """Allocate identities for new trials, independent of profile, seed and batch.
+
+    Persist the constructed batch before launch. Recovery of an existing trial
+    must reuse its recorded ID rather than build a new batch.
+    """
+    return FrozenBatch(
+        protocol_id,
+        tuple(FrozenRun(uuid4().hex, plan, client) for plan, client in workloads),
+    )
 
 
 async def run_scored_batch(
