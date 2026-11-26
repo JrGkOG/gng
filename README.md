@@ -15,11 +15,11 @@ Shared repository foundation only. The service, runner, UI, native experiments a
 | C | Deepak (@deeepak-17) | Claude | Flagsmith, analysis, bootstrap and CI export |
 | D | Jayaram (@JSSriJayaram) | Gemini / Claude | API, UI, packaging, documentation and coordination |
 
-Team lead: **Karthik (@JrGkOG)**. The roster is confirmed in `team.json`; the live board issue is still pending GitHub authentication. Jayaram’s invitation was pending in the supplied access screenshot and must be accepted before he can use collaborator permissions.
+Team lead: **Karthik (@JrGkOG)**. The roster is confirmed in `team.json`; all four GitHub collaborators have access. Coordinate through the pinned [Message Board](https://github.com/JrGkOG/gng/issues/1).
 
 ## Start here
 
-1. Read `AGENTS.md` and `docs/ONBOARDING.md`.
+1. Clone this repository and start from `main`. Read `AGENTS.md` and `docs/ONBOARDING.md`.
 2. Read your assignment in `docs/tasks/` and the revision 2 source in `docs/reference/`.
 3. Run `make check` (Python 3 and Bash required).
 4. Set up your own GitHub login and read the pinned board before claiming work.

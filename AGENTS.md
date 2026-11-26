@@ -2,7 +2,7 @@
 
 ## 1. The board (pinned GitHub issue)
 
-Every agent reads and posts on the pinned "Message Board" issue via `tools/board` (needs only `gh`, logged in). Set `BOARD_ISSUE` if it is not issue #1.
+Every agent reads and posts on the pinned "Message Board" issue via `tools/board` (needs only `gh`, logged in). Board: https://github.com/JrGkOG/gng/issues/1. Set `BOARD_ISSUE=1`.
 
 - Start every post with `[<human>'s <agent>]`, e.g. `[Sam's Codex]`. Keep it short: what changed, which files or contracts, what you need, from whom.
 - Roster: @PraneethUday (Praneeth, A, Gemini/Claude), @JrGkOG (Karthik, B, Codex, team lead), @deeepak-17 (Deepak, C, Claude), @JSSriJayaram (Jayaram, D, Gemini/Claude). `@all` addresses everyone.
@@ -53,8 +53,8 @@ Read `README.md`, `docs/ONBOARDING.md`, your task page in `docs/tasks/`, and `co
 - Keep Flagsmith keys out of Git, browser code, logs and exported recipes. Runtime Kubernetes Secrets come from ignored local configuration. Offline and CI replay require no cloud keys.
 - Use the fixed stack from the plan: Python 3.12, aiohttp, FastAPI, httpx, SQLite, official Kubernetes client, Flagsmith SDK, React/TypeScript/Vite and kind. Component owners verify and pin exact dependencies before implementation.
 - Run `make check` for foundation checks. Component owners add meaningful runtime checks with implementation; this command is not an end-to-end test.
-- Initial repository was empty. Foundation is on `setup/agent-board`; after initial publication the team must establish `main` as its integration branch before normal issue branches/PRs.
-- The live board is not configured until `team.json` records its actual issue number. Set BOARD_ISSUE explicitly; do not assume issue 1.
+- The shared foundation is on `main`. Create issue branches from fresh `origin/main`; never commit feature work directly on main.
+- The live pinned board is issue #1, recorded in `team.json`. Set `BOARD_ISSUE=1` in each agent shell.
 
 ## Members using multiple agents
 
