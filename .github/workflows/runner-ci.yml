@@ -1,0 +1,88 @@
+name: Runner CI and offline delivery
+on:
+  pull_request:
+  push:
+    branches: [main, 'gk/cicd']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Test merged Python components with compatible dependencies
+        run: bash runner/ci/python-tests.sh
+
+  offline-kind:
+    runs-on: ubuntu-24.04
+    needs: python
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check sample deployment availability
+        id: sample
+        shell: bash
+        run: |
+          if [[ -f sample_service/Dockerfile && -f deploy/adapter.py && -f deploy/kind-config.yaml && -f deploy/build_image.sh ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Offline kind smoke awaits A's sample deployment files."
+          fi
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: steps.sample.outputs.available == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install pinned kind and runner dependencies
+        if: steps.sample.outputs.available == 'true'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
+            --output "$RUNNER_TEMP/kind"
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          python -m pip install -r runner/requirements.txt -r deploy/requirements.txt
+      - name: Run offline rollout through the ClusterIP Service
+        if: steps.sample.outputs.available == 'true'
+        env:
+          KIND_CLUSTER_NAME: doom-ci
+          IMAGE_NAME: dr-doom-sample:local
+          KUBECONFIG: ${{ runner.temp }}/doom-ci-kubeconfig
+        run: |
+          mkdir -p artifacts/ci
+          kind create cluster --name "$KIND_CLUSTER_NAME" --config deploy/kind-config.yaml --wait 120s
+          bash deploy/build_image.sh
+          python -m runner.ci.kind_smoke --lanes 1 | tee artifacts/ci/kind-smoke.json
+      - name: Package the verified offline image
+        if: steps.sample.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p artifacts/ci/replay
+          cp runner/fixtures/replay-*.example.json artifacts/ci/replay/
+          cp artifacts/image-digest.json artifacts/ci/
+          docker save dr-doom-sample:local | gzip > artifacts/ci/sample-image.tar.gz
+          (cd artifacts/ci && sha256sum sample-image.tar.gz > sample-image.sha256)
+      - name: Upload CI evidence and any packaged image
+        if: always() && steps.sample.outputs.available == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dr-doom-offline-${{ github.sha }}
+          path: artifacts/ci/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Delete the CI cluster
+        if: always() && steps.sample.outputs.available == 'true'
+        env:
+          KUBECONFIG: ${{ runner.temp }}/doom-ci-kubeconfig
+        run: |
+          if command -v kind >/dev/null; then kind delete cluster --name doom-ci; fi
