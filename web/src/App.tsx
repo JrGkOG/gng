@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import City3D from "./City3D";
+import DoomStreet3D from "./DoomStreet3D";
 import ReplayRun3D from "./ReplayRun3D";
 import Skyline3D from "./Skyline3D";
 import Stones from "./Stones";
@@ -276,12 +276,12 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <City3D pods={pods} />
-      <div className="script-sign" aria-hidden>The Drain Citadel</div>
-      <p className="kicker">the drain citadel · every rollout dooms the old pod · flagsmith decrees how it falls · 50 s of grace</p>
+      <DoomStreet3D pods={pods} />
+      <div className="poster-eyebrow" aria-hidden>dr doom · rollout lab · flagsmith decides how the old pod falls</div>
+      <p className="kicker poster-date">29 · 11 · 26 is rollout day</p>
       <h1>
-        <span className="line"><span>No request</span></span>
-        <span className="line"><span>shall <em className="neon">fall.</em></span></span>
+        <span className="line"><span>Kill the pod.</span></span>
+        <span className="line"><span>Spare the <em className="neon">traffic.</em></span></span>
       </h1>
       <p className="lede">
         Every deploy dooms the old pod. If it falls too early, live requests fall with it.

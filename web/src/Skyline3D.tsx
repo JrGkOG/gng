@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { sign } from "./City3D";
-import { mountScene } from "./Scene";
+import { mountScene, sign } from "./Scene";
 import type { ProfileResult } from "./api";
 
 const HUE: Record<string, number> = { none: 0xff4d3d, prestop_sleep: 0x7fd8ff, sleep_then_drain: 0x39ff88, drain_then_exit: 0xd4af37 };

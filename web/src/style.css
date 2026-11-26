@@ -505,3 +505,28 @@ h1 em.neon { animation: wobble 4s ease-in-out 1.4s infinite, energy 2.4s ease-in
 @media (prefers-reduced-motion: reduce) { .gem, .gauntlet-ring, .power *, .dusting { animation: none !important; } }
 .card-power { top: 64px; right: 12px; opacity: .55; }
 .card h3 { padding-right: 70px; }
+
+/* 🌧 doomsday street: mature cinematic hero (palette from the design brief) */
+:root { --siren: #ff2a4b; --precinct: #1e6bff; --sodium: #ffb020; --smoke: #18f27a; --silver: #e6ecf5; }
+.hero { background: #06080d; min-height: 92vh; border-radius: 0; }
+.hero::after { background:
+  radial-gradient(ellipse at 50% 120%, transparent 40%, rgba(6,8,13,.85) 100%),
+  linear-gradient(90deg, rgba(6,8,13,.92) 0%, rgba(6,8,13,.45) 42%, transparent 65%); }
+.hero::before { display: block; content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: .12;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); animation: none; mask: none; }
+.poster-eyebrow { font: 500 12px var(--sans); letter-spacing: .36em; text-transform: uppercase; color: #7e8ca0; margin-bottom: 18px; }
+.hero h1 { font: 800 clamp(36px, 5.4vw, 84px)/1.05 "Cinzel", serif; letter-spacing: .12em; max-width: 60%; text-transform: uppercase; font-style: normal;
+  color: var(--silver); text-shadow: 0 2px 0 #000, 0 0 30px rgba(24,242,122,.18); }
+.hero h1 em.neon { color: var(--smoke); -webkit-text-stroke: 0; font-style: normal;
+  text-shadow: 0 0 12px rgba(24,242,122,.9), 0 0 40px rgba(24,242,122,.5); animation: energy 2.6s ease-in-out infinite; }
+.poster-date { font: 500 13px var(--sans) !important; letter-spacing: .5em !important; color: var(--smoke) !important; margin-top: 4px; }
+.hero .lede { color: #c7d0dc; max-width: 520px; }
+.hero .stat b { font-family: "Cinzel", serif; font-weight: 800; color: var(--silver); text-shadow: none; }
+.hero .stat:last-child b { color: var(--siren); }
+.hero .stat:first-child b { color: var(--smoke); }
+.hero .stat span { color: #7e8ca0; letter-spacing: .2em; }
+.wanted span.on { color: var(--siren); }
+.marquee { background: #06080d; color: #7e8ca0; border-top: 1px solid #1a2230; border-bottom: 1px solid #1a2230; }
+.doom-street canvas { filter: saturate(1.1) contrast(1.05); }
+
+@media (max-width: 800px) { .hero h1 { max-width: none; } }

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { sign } from "./City3D";
-import { mountScene } from "./Scene";
+import { mountScene, sign } from "./Scene";
 
 export interface Gate { offset_ms: number; label: string; kind: "request" | "pod" }
 

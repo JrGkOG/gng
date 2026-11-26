@@ -1,5 +1,22 @@
 import * as THREE from "three";
 
+/** A canvas-texture sign that always faces the camera. */
+export function sign(text: string, sub: string, color: string) {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 160;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgba(5,10,8,.82)"; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = color; g.lineWidth = 6; g.strokeRect(3, 3, 506, 154);
+  g.textAlign = "center";
+  const fit = (t: string, px: number, family: string) => { let s = px; do { g.font = `${family.startsWith("italic") ? "italic " : ""}${s}px ${family.replace("italic ", "")}`; s -= 2; } while (g.measureText(t).width > 480 && s > 10); };
+  g.fillStyle = color; fit(text, 64, "Cinzel, Georgia, serif"); g.fillText(text, 256, 78);
+  g.fillStyle = "#fff4ec"; fit(sub, 26, "'JetBrains Mono', monospace"); g.fillText(sub, 256, 126);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  s.scale.set(6.4, 2, 1);
+  return s;
+}
+
+
 /**
  * Shared setup for the smaller 3D scenes: renderer sized to its host, renders only
  * while visible, cleans up on dispose. `frame(t, pointer)` is called each frame.
