@@ -71,7 +71,7 @@ async def run_lane(index: int) -> dict:
     core = client.CoreV1Api()
     apps = client.AppsV1Api()
     deployer = KubernetesDeploymentAdapter(core_v1=core, apps_v1=apps, env_file=None)
-    async with rehearsal_namespace(core, lane):
+    async with rehearsal_namespace(core, lane, cleanup_timeout_seconds=75):
         target = await asyncio.to_thread(deployer.deploy, DeploymentRequest(
             run_id=run_id, namespace=lane, identity=f"sim-short_api-{run_id}",
             traits={"workload_profile": "short_api", "traffic": "simulated"},
