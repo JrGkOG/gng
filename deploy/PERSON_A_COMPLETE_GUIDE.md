@@ -4,7 +4,7 @@
 - **Owner:** Praneeth (`@PraneethUday`, Area A)
 - **Owned Paths:** `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/`
 - **Branch:** `a/person-a-service-deploy-reducer`
-- **Pinned Stack:** Python 3.12, `aiohttp==3.14.5`, `kubernetes==37.0.3`, `PyYAML==6.0.4`, `kindest/node:v1.31.2`
+- **Pinned Stack:** Python 3.12, `aiohttp==3.14.5`, `kubernetes==34.1.0` (same pin as `runner/`), `PyYAML==6.0.4`, `kindest/node:v1.31.2`
 
 ---
 
