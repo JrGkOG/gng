@@ -10,7 +10,7 @@ jsonpath-rfc9535==0.2.0
 iregexp-check==0.1.4
 regex==2026.11.25
 typing_extensions==4.16.0
-urllib3==2.8.0
+urllib3==2.3.0  # kubernetes==34.1.0 (runner) requires urllib3<2.4.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 idna==3.20
