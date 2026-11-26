@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import City3D from "./City3D";
+import ReplayRun3D from "./ReplayRun3D";
+import Skyline3D from "./Skyline3D";
 import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
 
 const POLL_MS = 3000;
@@ -178,7 +180,7 @@ const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 const TIPS = [
   "TIP: drain_then_exit stops taking new requests before it finishes the old ones.",
   "TIP: the old pod picks its shutdown mode at preStop, straight from Flagsmith.",
-  "TIP: one replica, maxSurge 1, maxUnavailable 0. No shortcuts in Grace City.",
+  "TIP: one replica, maxSurge 1, maxUnavailable 0. No shortcuts in San Draincisco.",
   "TIP: a request that never answered counts as lost, not as a pass.",
 ];
 
@@ -197,8 +199,8 @@ function Intro() {
       <div className="intro-card">
         <span className="mono small">a kubernetes story</span>
         <b>DR<i>/</i>DOOM</b>
-        <span className="intro-sub">GRACE CITY</span>
-        <span className="mono small intro-why">named after terminationGracePeriodSeconds · 50 s to say goodbye</span>
+        <span className="intro-sub">SAN DRAINCISCO</span>
+        <span className="mono small intro-why">the city where every pod drains its requests before it leaves</span>
       </div>
       <div className="intro-bar"><i /></div>
       <p className="mono intro-tip">{tip}</p>
@@ -263,7 +265,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   return (
     <header className="hero">
       <City3D pods={pods} lossRate={total ? lost / total : 0} />
-      <p className="kicker">grace city · 50 s grace period · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
+      <p className="kicker">san draincisco · 50 s grace period · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
       <h1>
         <span className="line"><span>No request</span></span>
         <span className="line"><span>gets <em className="neon">left behind.</em></span></span>
@@ -360,6 +362,8 @@ function Timeline({ run }: { run: RunRecord }) {
       <p className="mono small">identity {run.assignment.identity} · assigned <b style={{ color: hue(run.assignment.assigned_mode) }}>{run.assignment.assigned_mode}</b> · seed {run.seed}</p>
       {run.errors.map((e) => <Err key={e} error={e} />)}
       {run.exclusions.length > 0 && <p className="mono small">excluded: {run.exclusions.join("; ")}</p>}
+      <ReplayRun3D runId={run.run_id} gates={rows.filter((t) => t.offset_ms !== null).map((t) => ({ offset_ms: t.offset_ms as number, label: t.label, kind: t.kind === "pod" ? "pod" : "request" }))} />
+      <p className="mono small scene-cap">the camera drives through the rollout · each gate is a real event at its real time</p>
       <div className="track">
         <div className="rail" /><Arc /><div className="pulse" />
         {rows.map((t, i) => t.offset_ms === null ? null : (
@@ -392,6 +396,8 @@ function Profile({ p }: { p: ProfileResult }) {
         {p.winner_mode && <span>→ {p.winner_mode}</span>}
       </div>
       <p className="reason">{p.decision_reason}</p>
+      <Skyline3D profile={p} />
+      <p className="mono small scene-cap">one tower per shutdown strategy · height = runs that counted · red top = dropped requests · hover a tower</p>
       <div className="arms">
         {p.arms.map((a) => (
           <div key={a.mode} className="arm" style={{ ["--c" as string]: hue(a.mode) }}>
@@ -472,7 +478,7 @@ export default function App() {
           )}
         </section>
       </main>
-      <footer className="foot mono small">Dr Doom · Grace City · observed failure → bounded reproducer → tested settings → CI</footer>
+      <footer className="foot mono small">Dr Doom · San Draincisco · observed failure → bounded reproducer → tested settings → CI</footer>
     </>
   );
 }

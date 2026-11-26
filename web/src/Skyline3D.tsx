@@ -1,0 +1,68 @@
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { sign } from "./City3D";
+import { mountScene } from "./Scene";
+import type { ProfileResult } from "./api";
+
+const HUE: Record<string, number> = { none: 0xff3b3b, prestop_sleep: 0x2de2e6, sleep_then_drain: 0xff2e88, drain_then_exit: 0xb14cff };
+
+/**
+ * Drain Heights: one tower per shutdown strategy. Height = eligible runs,
+ * red top = requests dropped, searchlight crown = the winner (if any).
+ * The tower under the cursor lights up.
+ */
+export default function Skyline3D({ profile }: { profile: ProfileResult }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => mountScene(host.current!, (scene, camera) => {
+    scene.fog = new THREE.Fog(0x12041f, 20, 80);
+    const grid = new THREE.GridHelper(120, 60, 0xff2e88, 0x3a1f4d);
+    (grid.material as THREE.Material).transparent = true; (grid.material as THREE.Material).opacity = 0.5;
+    scene.add(grid);
+    const most = Math.max(1, ...profile.arms.map((a) => a.runs));
+    const towers: THREE.Mesh[] = [];
+    const n = profile.arms.length;
+    profile.arms.forEach((a, i) => {
+      const h = 2 + (a.eligible_runs / most) * 12;
+      const x = (i - (n - 1) / 2) * 6;
+      const mat = new THREE.MeshBasicMaterial({ color: HUE[a.mode] ?? 0xffffff, transparent: true, opacity: 0.55 });
+      const t = new THREE.Mesh(new THREE.BoxGeometry(3.2, h, 3.2), mat);
+      t.position.set(x, h / 2, 0);
+      t.add(new THREE.LineSegments(new THREE.EdgesGeometry(t.geometry), new THREE.LineBasicMaterial({ color: 0xfff4ec })));
+      t.userData = { base: 0.55 };
+      // windows
+      for (let y = 1; y < h - 0.5; y += 1.2) {
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.25), new THREE.MeshBasicMaterial({ color: 0xffe14d, transparent: true, opacity: Math.random() * 0.6 + 0.2 }));
+        w.position.set(0, y - h / 2, 1.61); t.add(w);
+      }
+      if (a.dropped_requests > 0) {
+        const dmg = Math.min(h * 0.6, 0.6 + a.dropped_requests * 0.4);
+        const red = new THREE.Mesh(new THREE.BoxGeometry(3.25, dmg, 3.25), new THREE.MeshBasicMaterial({ color: 0xff3b3b }));
+        red.position.y = h / 2 - dmg / 2; t.add(red);
+      }
+      scene.add(t); towers.push(t);
+      const s = sign(a.mode.toUpperCase(), `${a.eligible_runs}/${a.runs} runs · ${a.dropped_requests} dropped`, "#" + (HUE[a.mode] ?? 0xffffff).toString(16).padStart(6, "0"));
+      s.position.set(x, h + 1.6, 0); s.scale.set(5.4, 1.7, 1); scene.add(s);
+      if (profile.winner_mode === a.mode) {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(2.5, 30, 24, 1, true), new THREE.MeshBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+        beam.position.set(x, h + 15, 0); beam.userData.spin = true; scene.add(beam);
+      }
+    });
+    const title = sign(profile.decision.toUpperCase(), profile.winner_mode ? `winner: ${profile.winner_mode}` : "no winner yet · keep the control", profile.decision === "winner" ? "#9dffb0" : "#ffb03b");
+    title.position.set(0, 18, -6); title.scale.set(8, 2.5, 1); scene.add(title);
+
+    const ray = new THREE.Raycaster();
+    return (t, p) => {
+      const a = t * 0.15;
+      camera.position.set(Math.sin(a) * 15, 9, Math.cos(a) * 15);
+      camera.lookAt(0, 7, 0);
+      ray.setFromCamera(p, camera);
+      const hit = ray.intersectObjects(towers, false)[0]?.object;
+      towers.forEach((tw) => {
+        const m = tw.material as THREE.MeshBasicMaterial;
+        m.opacity += ((tw === hit ? 0.95 : tw.userData.base) - m.opacity) * 0.15;
+      });
+      scene.children.forEach((o) => { if (o.userData.spin) o.rotation.z = Math.sin(t) * 0.25; });
+    };
+  }), [profile]);
+  return <div ref={host} className="scene3d skyline3d" aria-hidden />;
+}

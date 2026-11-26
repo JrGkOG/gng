@@ -4,7 +4,7 @@ import * as THREE from "three";
 export interface PodBlip { uid: string; gone: boolean }
 
 /** A canvas-texture sign that always faces the camera. */
-function sign(text: string, sub: string, color: string) {
+export function sign(text: string, sub: string, color: string) {
   const c = document.createElement("canvas");
   c.width = 512; c.height = 160;
   const g = c.getContext("2d")!;
