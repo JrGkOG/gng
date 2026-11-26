@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from runner.evidence import RequestOutcome, reconcile_requests
 from runner.identity import LabIdentity
@@ -63,12 +64,29 @@ def score_rehearsal(
     return Score(True, True, "all_requests_completed")
 
 
+class PublisherDisposition(Protocol):
+    @property
+    def event_id(self) -> str: ...
+
+    @property
+    def status(self) -> str: ...
+
+    @property
+    def attempts(self) -> int: ...
+
+    @property
+    def last_error(self) -> str | None: ...
+
+
+Publisher = Callable[[LabIdentity, str], Awaitable[PublisherDisposition | None]]
+
+
 async def deliver_conversion(
     identity: LabIdentity,
     score: Score,
-    publish: Callable[[LabIdentity, str], Awaitable[None]],
+    publish: Publisher,
 ) -> bool:
-    """Send only eligible conversions. The writer owns retry and deduplication."""
+    """Return whether the publisher was called. Its receipt determines delivery."""
     if not score.eligible or not score.converted:
         return False
     await publish(identity, CONVERSION)

@@ -6,11 +6,11 @@ import unittest
 import httpx
 
 from runner.evidence import PodObservation
-from runner.ledger import EvidenceLedger
+from runner.ledger import ConversionReceipt, EvidenceLedger
 from runner.profiles import ClientSettings, TrafficProfile
 from runner.rehearsal import RolloutEvidence
 from runner.rollout import RolloutTiming
-from runner.scored_run import SampleTarget, ServiceEvidence, run_scored
+from runner.scored_run import SampleTarget, ServiceEvidence, build_frozen_batch, run_scored
 from runner.workload import plan_workload
 
 
@@ -53,6 +53,7 @@ class ScoredRunTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ledger.read_run("example-1")["state"], "completed")
             self.assertEqual(lifecycle[-1], "cleaned")
             lifecycle.append("published")
+            return ConversionReceipt("event-123", "pending", 2, "unavailable")
 
         result = await run_scored(
             run_id="example-1", namespace="lane-1", plan=plan,
@@ -65,3 +66,20 @@ class ScoredRunTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(result.score.converted)
         self.assertEqual(lifecycle[-1], "published")
+        self.assertEqual(ledger.read_run("example-1")["conversion_receipt"], {
+            "event_id": "event-123", "status": "pending", "attempts": 2, "last_error": "unavailable",
+        })
+
+    def test_new_batches_get_distinct_run_ids_even_for_identical_workloads(self):
+        from runner.identity import lab_identity
+
+        profile = TrafficProfile.SHORT_API
+        plan = plan_workload(profile, seed=42, request_count=1,
+                             request_interval_ms=0, rollout_window_ms=(5, 5))
+        workload = (plan, ClientSettings(1, 1, 0, 2000))
+        first = build_frozen_batch("protocol-1", [workload, workload])
+        second = build_frozen_batch("protocol-1", [workload])
+        fallback = build_frozen_batch("protocol-2", [workload])
+        runs = first.runs + second.runs + fallback.runs
+        self.assertEqual(len({lab_identity(profile, run.run_id).identifier for run in runs}), 4)
+        self.assertTrue(all(run.plan == plan for run in runs))
