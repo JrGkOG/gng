@@ -153,7 +153,8 @@ h1 em { display: inline-block; animation: wobble 4s ease-in-out 1.4s infinite; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .reveal { opacity: 1; transform: none; }
-  .glow { display: none; }
+  .glow, .sparks, .arc { display: none; }
+  .electric::after { filter: none; }
 }
 
 /* custom cursor */
@@ -179,3 +180,25 @@ body:not(.custom-cursor) .cur-dot, body:not(.custom-cursor) .cur-ring { display:
   background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.09), transparent 60%); }
 .card:hover::before { opacity: 1; }
 .card:hover { transform: none; }
+
+/* ⚡ electric */
+.sparks { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 90; }
+.electric { position: relative; }
+.electric > .zap { display: none; }
+.profile.electric, .card.electric { isolation: isolate; }
+.profile.electric::after, .card.electric::after {
+  content: ""; position: absolute; inset: -3px; border-radius: inherit; pointer-events: none; z-index: 3;
+  border: 2px solid var(--lime); filter: url(#electric) drop-shadow(0 0 6px var(--lime)) drop-shadow(0 0 14px var(--sky));
+  opacity: 1; width: auto; height: auto; background: none; animation: buzz 3s steps(1) infinite; }
+.card.electric::after { border-color: var(--c); }
+@keyframes buzz { 0%, 46%, 52%, 100% { opacity: 1; } 48% { opacity: .2; } 50% { opacity: .8; } 51% { opacity: .1; } }
+
+.neon { text-shadow: 0 0 8px var(--lime), 0 0 24px var(--lime), 0 0 60px rgba(212,255,58,.5); animation: wobble 4s ease-in-out 1.4s infinite, flicker 5s linear 2s infinite; }
+@keyframes flicker {
+  0%, 19%, 21%, 23%, 55%, 57%, 100% { opacity: 1; text-shadow: 0 0 8px var(--lime), 0 0 24px var(--lime), 0 0 60px rgba(212,255,58,.5); }
+  20%, 22%, 56% { opacity: .35; text-shadow: none; }
+}
+
+.arc { position: absolute; left: 0; right: 0; top: 50%; height: 40px; margin-top: -20px; width: 100%; overflow: visible; pointer-events: none; }
+.arc path { fill: none; stroke: var(--sky); stroke-width: 1.2; vector-effect: non-scaling-stroke; opacity: .8;
+  filter: drop-shadow(0 0 4px var(--sky)) drop-shadow(0 0 10px var(--lime)); }
