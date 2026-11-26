@@ -230,3 +230,63 @@ async def test_offline_fixture_refresh_affects_next_rollout(tmp_path: Path) -> N
     second = await evaluator.evaluate()
     assert second.mode == ShutdownMode.SLEEP_THEN_DRAIN
     assert second.cache_revision == "rev-2"
+
+
+@pytest.mark.asyncio
+async def test_deepak_pr6_policy_adapter_bridge_and_bounded_close() -> None:
+    """C02 / PR #6 integration: wraps `PolicyAdapter.evaluate(identity, traits)` and calls `close()` off event loop."""
+
+    class MockDeepakPR6Decision:
+        def to_dict(self) -> dict[str, object]:
+            return {
+                "identity": "sim-short_api-pr6",
+                "mode": "sleep_then_drain",
+                "sleep_seconds": 12.0,
+                "drain_seconds": 25.0,
+                "source": "local",
+                "environment_revision": "2026-11-26T06:50:00+00:00",
+                "variant": "sleep_then_drain",
+                "experiment_id": 42,
+                "exposure": "queued",
+                "fallback_reason": None,
+                "warnings": ["sleep_clamped"],
+                "evaluated_at": "2026-11-26T06:52:00+00:00",
+            }
+
+    class MockDeepakPR6Adapter:
+        def __init__(self) -> None:
+            self.evaluated_with: list[tuple[str, dict[str, str]]] = []
+            self.closed_timeouts: list[float] = []
+
+        def evaluate(self, identity: str, traits: dict[str, str]) -> MockDeepakPR6Decision:
+            self.evaluated_with.append((identity, dict(traits)))
+            return MockDeepakPR6Decision()
+
+        def close(self, timeout_seconds: float = 2.0) -> None:
+            self.closed_timeouts.append(timeout_seconds)
+
+    c_adapter = MockDeepakPR6Adapter()
+    cfg = ServiceConfig(
+        identity="sim-short_api-pr6",
+        workload_profile="short_api",
+        run_context=RunContext.LAB,
+    )
+    evaluator = BoundedPolicyEvaluator(cfg, adapter=c_adapter)
+    decision = await evaluator.evaluate()
+
+    assert decision.mode == ShutdownMode.SLEEP_THEN_DRAIN
+    assert decision.prestop_sleep_seconds == 12.0
+    assert decision.drain_timeout_seconds == 25.0
+    assert decision.evaluation_source == "local"
+    assert decision.cache_revision == "2026-11-26T06:50:00+00:00"
+    assert decision.exposure_status == "queued"
+    assert decision.variant == "sleep_then_drain"
+    assert decision.experiment_id == 42
+    assert decision.clamped is True
+    assert c_adapter.evaluated_with == [
+        ("sim-short_api-pr6", {"workload_profile": "short_api", "traffic": "simulated"})
+    ]
+
+    await evaluator.close(timeout_seconds=2.0)
+    assert c_adapter.closed_timeouts == [2.0]
+

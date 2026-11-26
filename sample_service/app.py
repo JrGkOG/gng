@@ -409,6 +409,7 @@ class SampleServiceController:
             await self._stop_listening()
             aborted_conns = self._abort_all_connections()
             await asyncio.sleep(0)
+            await self.evaluator.close(timeout_seconds=2.0)
             self.evidence.emit(
                 "process_exiting",
                 exit_code=0,
@@ -478,6 +479,8 @@ class SampleServiceController:
         if timed_out or remaining > 0:
             self._abort_all_connections()
             await asyncio.sleep(0)
+
+        await self.evaluator.close(timeout_seconds=2.0)
 
         self.evidence.emit(
             "process_exiting",

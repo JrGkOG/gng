@@ -1,4 +1,4 @@
-"""Shutdown-time policy evaluation, offline fixture support, and bounded fallbacks (A03, A04, A07-A09)."""
+"""Shutdown-time policy evaluation, C PR #6 PolicyAdapter bridge, offline fixtures, and bounded fallbacks (A03, A04, A07-A09)."""
 
 from __future__ import annotations
 
@@ -24,28 +24,78 @@ from sample_service.evidence import utc_now_iso
 
 @dataclass(frozen=True)
 class PolicyResult:
-    """Raw output from C's policy adapter (C -> A contract)."""
+    """Normalized output from Person C's policy adapter (C -> A contract, aligned with PR #6)."""
 
     mode: str | None
     prestop_sleep_seconds: Any = DEFAULT_PRESTOP_SLEEP_SECONDS
     drain_timeout_seconds: Any = DEFAULT_DRAIN_TIMEOUT_SECONDS
-    evaluation_source: str = "flagsmith_local"
+    evaluation_source: str = "local"
     cache_revision: str | None = None
-    exposure_status: str = "recorded_local"
+    exposure_status: str = "queued"
     available: bool = True
     error: str | None = None
+    variant: str | None = None
+    experiment_id: int | None = None
+    warnings: tuple[str, ...] = ()
+
+    @classmethod
+    def from_any(cls, raw: Any) -> "PolicyResult":
+        if isinstance(raw, cls):
+            return raw
+        if hasattr(raw, "to_dict") and callable(raw.to_dict):
+            return cls.from_mapping(raw.to_dict())
+        if isinstance(raw, Mapping):
+            return cls.from_mapping(raw)
+        raise TypeError(f"Unsupported policy result type: {type(raw).__name__}")
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "PolicyResult":
+        # Supports both Deepak's PR #6 field names (`sleep_seconds`, `drain_seconds`, `source`,
+        # `environment_revision`, `exposure`, `fallback_reason`) and legacy aliases.
+        mode = data.get("mode") if "mode" in data else data.get("shutdown_mode")
+        sleep_val = (
+            data["sleep_seconds"]
+            if "sleep_seconds" in data
+            else data.get("prestop_sleep_seconds", DEFAULT_PRESTOP_SLEEP_SECONDS)
+        )
+        drain_val = (
+            data["drain_seconds"]
+            if "drain_seconds" in data
+            else data.get("drain_timeout_seconds", DEFAULT_DRAIN_TIMEOUT_SECONDS)
+        )
+        source = str(data.get("source") or data.get("evaluation_source") or "local")
+        revision = (
+            data["environment_revision"]
+            if "environment_revision" in data
+            else data.get("cache_revision")
+        )
+        exposure = str(data.get("exposure") or data.get("exposure_status") or "unknown")
+        fallback_reason = data.get("fallback_reason") or data.get("error")
+
+        # If C's adapter already fell back due to unavailable data, preserve its exact fallback_reason.
+        available = bool(data.get("available", True))
+        if source == "fallback" and fallback_reason in {
+            "local_environment_unavailable",
+            "no_flagsmith_configuration",
+            "client_unavailable",
+        }:
+            available = False
+
+        raw_warnings = data.get("warnings") or ()
+        warnings_tuple = tuple(str(w) for w in raw_warnings) if isinstance(raw_warnings, (list, tuple)) else ()
+
         return cls(
-            mode=data.get("mode") if "mode" in data else data.get("shutdown_mode"),
-            prestop_sleep_seconds=data.get("prestop_sleep_seconds", DEFAULT_PRESTOP_SLEEP_SECONDS),
-            drain_timeout_seconds=data.get("drain_timeout_seconds", DEFAULT_DRAIN_TIMEOUT_SECONDS),
-            evaluation_source=str(data.get("evaluation_source", data.get("source", "flagsmith_local"))),
-            cache_revision=data.get("cache_revision"),
-            exposure_status=str(data.get("exposure_status", "unknown")),
-            available=bool(data.get("available", True)),
-            error=data.get("error"),
+            mode=mode,
+            prestop_sleep_seconds=sleep_val,
+            drain_timeout_seconds=drain_val,
+            evaluation_source=source,
+            cache_revision=revision,
+            exposure_status=exposure,
+            available=available,
+            error=str(fallback_reason) if fallback_reason else None,
+            variant=data.get("variant"),
+            experiment_id=data.get("experiment_id"),
+            warnings=warnings_tuple,
         )
 
 
@@ -68,6 +118,8 @@ class PolicyDecision:
     remote_fallback_used: bool = False
     remote_fallback_duration_ms: float = 0.0
     raw_mode: str | None = None
+    variant: str | None = None
+    experiment_id: int | None = None
     clamped: bool = False
     clamp_notes: tuple[str, ...] = field(default_factory=tuple)
     fallback_reason: str | None = None
@@ -81,18 +133,42 @@ class PolicyDecision:
 
 @runtime_checkable
 class PolicyAdapter(Protocol):
-    """Contract boundary C -> A: evaluates shutdown_mode and timings at preStop."""
+    """Contract boundary C -> A: supports either `evaluate_shutdown_policy(identity, traits)` or C's `evaluate(identity, traits)`."""
 
     def evaluate_shutdown_policy(
         self,
         identity: str,
         traits: Mapping[str, str],
-    ) -> PolicyResult | Mapping[str, Any] | Awaitable[PolicyResult | Mapping[str, Any]]:
+    ) -> Any:
         ...
 
 
+class CPolicyAdapterBridge:
+    """Wraps Person C's `flagsmith_integration.adapter.PolicyAdapter` (`evaluate` + bounded `close`)."""
+
+    def __init__(self, c_adapter: Any) -> None:
+        self._c_adapter = c_adapter
+
+    def evaluate_shutdown_policy(
+        self,
+        identity: str,
+        traits: Mapping[str, str],
+    ) -> PolicyResult:
+        raw = self._c_adapter.evaluate(identity, traits)
+        return PolicyResult.from_any(raw)
+
+    def close(self, timeout_seconds: float = 2.0) -> None:
+        close_fn = getattr(self._c_adapter, "close", None)
+        if callable(close_fn):
+            sig = inspect.signature(close_fn)
+            if len(sig.parameters) >= 1:
+                close_fn(timeout_seconds)
+            else:
+                close_fn()
+
+
 class OfflineFixturePolicyAdapter:
-    """Evaluates shutdown policy from an offline JSON fixture (C -> A offline parity, A09).
+    """Evaluates shutdown policy from an offline JSON fixture when `flagsmith_integration` is not loaded (A09).
 
     Re-reads the JSON file on every evaluation call so that a refreshed offline fixture
     immediately takes effect on the very next rollout (A03).
@@ -132,34 +208,46 @@ class OfflineFixturePolicyAdapter:
                 error=f"Failed to parse offline fixture: {exc}",
             )
 
-        revision = str(raw.get("cache_revision") or raw.get("revision") or f"mtime:{self._fixture_path.stat().st_mtime_ns}")
+        revision = str(
+            raw.get("environment_revision")
+            or raw.get("cache_revision")
+            or raw.get("updated_at")
+            or raw.get("revision")
+            or f"mtime:{self._fixture_path.stat().st_mtime_ns}"
+        )
 
-        # 1. Exact identity override
-        identities = raw.get("identities") or {}
+        identities = raw.get("identities")
         selected: Mapping[str, Any] = {}
-        if identity in identities and isinstance(identities[identity], Mapping):
+        if isinstance(identities, Mapping) and identity in identities and isinstance(identities[identity], Mapping):
             selected = identities[identity]
         else:
-            # 2. Segment override matching workload_profile trait
             profile = traits.get("workload_profile")
-            segments = raw.get("segments") or {}
-            if profile and profile in segments and isinstance(segments[profile], Mapping):
+            segments = raw.get("segments")
+            if isinstance(segments, Mapping) and profile and profile in segments and isinstance(segments[profile], Mapping):
                 selected = segments[profile]
+            elif isinstance(raw.get("defaults"), Mapping):
+                selected = raw["defaults"]
             else:
-                # 3. Environment defaults
-                selected = raw.get("defaults") or raw
+                selected = raw
 
-        mode = selected.get("shutdown_mode", raw.get("defaults", {}).get("shutdown_mode"))
+        defaults = raw.get("defaults") if isinstance(raw.get("defaults"), Mapping) else {}
+        mode = selected.get("shutdown_mode", selected.get("mode", defaults.get("shutdown_mode")))
         sleep_s = selected.get(
-            "prestop_sleep_seconds",
-            raw.get("defaults", {}).get("prestop_sleep_seconds", DEFAULT_PRESTOP_SLEEP_SECONDS),
+            "shutdown_sleep_seconds",
+            selected.get(
+                "prestop_sleep_seconds",
+                defaults.get("prestop_sleep_seconds", DEFAULT_PRESTOP_SLEEP_SECONDS),
+            ),
         )
         drain_s = selected.get(
-            "drain_timeout_seconds",
-            raw.get("defaults", {}).get("drain_timeout_seconds", DEFAULT_DRAIN_TIMEOUT_SECONDS),
+            "shutdown_drain_seconds",
+            selected.get(
+                "drain_timeout_seconds",
+                defaults.get("drain_timeout_seconds", DEFAULT_DRAIN_TIMEOUT_SECONDS),
+            ),
         )
         synthetic = bool(raw.get("synthetic", False))
-        source = "flagsmith_offline_synthetic_fixture" if synthetic else "flagsmith_offline_fixture"
+        source = "flagsmith_offline_synthetic_fixture" if synthetic else "offline"
 
         return PolicyResult(
             mode=mode,
@@ -167,55 +255,57 @@ class OfflineFixturePolicyAdapter:
             drain_timeout_seconds=drain_s,
             evaluation_source=source,
             cache_revision=revision,
-            exposure_status="offline_no_exposure",
+            exposure_status="not_tracked_offline",
             available=True,
         )
 
 
-def load_policy_adapter(config: ServiceConfig) -> PolicyAdapter | None:
-    """Resolve C's policy adapter (explicit module, offline fixture, or auto-discovered C module)."""
+def _wrap_candidate_adapter(obj: Any) -> Any:
+    if obj is None:
+        return None
+    if hasattr(obj, "evaluate_shutdown_policy") and callable(obj.evaluate_shutdown_policy):
+        return obj
+    if hasattr(obj, "evaluate") and callable(obj.evaluate):
+        return CPolicyAdapterBridge(obj)
+    raise TypeError(f"Adapter {obj!r} exposes neither evaluate_shutdown_policy() nor evaluate()")
+
+
+def load_policy_adapter(config: ServiceConfig) -> Any:
+    """Resolve C's policy adapter at pod startup (starts 10s poller only; NEVER evaluates flags at startup)."""
+    # 1. Explicit adapter module override (`module:callable_or_class`)
     if config.policy_adapter_module:
         module_name, _, attr_name = config.policy_adapter_module.partition(":")
         mod = importlib.import_module(module_name)
         target = getattr(mod, attr_name or "create_policy_adapter")
-        if isinstance(target, PolicyAdapter):
-            return target
+        if hasattr(target, "from_env") and callable(target.from_env):
+            return _wrap_candidate_adapter(target.from_env())
         if callable(target):
             instance = target(config) if len(inspect.signature(target).parameters) >= 1 else target()
-            if isinstance(instance, PolicyAdapter):
-                return instance
-        raise TypeError(f"{config.policy_adapter_module!r} did not resolve to a PolicyAdapter")
+            return _wrap_candidate_adapter(instance)
+        return _wrap_candidate_adapter(target)
 
-    if config.offline_fixture_path:
-        return OfflineFixturePolicyAdapter(config.offline_fixture_path)
-
-    # Attempt optional integration with Person C's flagsmith_integration module if implemented.
+    # 2. Auto-discover Person C's `flagsmith_integration.adapter.PolicyAdapter.from_env()` (PR #6) when installed!
     try:
-        mod = importlib.import_module("flagsmith_integration.policy")
-        factory = getattr(mod, "create_policy_adapter", None)
-        if callable(factory):
-            adapter = factory()
-            if isinstance(adapter, PolicyAdapter):
-                return adapter
+        c_mod = importlib.import_module("flagsmith_integration.adapter")
+        c_cls = getattr(c_mod, "PolicyAdapter", None)
+        if c_cls is not None and hasattr(c_cls, "from_env"):
+            return _wrap_candidate_adapter(c_cls.from_env())
     except ModuleNotFoundError:
         pass
+
+    # 3. Standalone offline JSON fixture path (when running without flagsmith SDK installed).
+    if config.offline_fixture_path:
+        return OfflineFixturePolicyAdapter(config.offline_fixture_path)
 
     return None
 
 
-async def _invoke_adapter(
-    fn: Callable[[str, Mapping[str, str]], Any],
-    identity: str,
-    traits: Mapping[str, str],
-) -> PolicyResult:
-    result = fn(identity, traits)
+async def _invoke_adapter(adapter: Any, identity: str, traits: Mapping[str, str]) -> PolicyResult:
+    wrapped = _wrap_candidate_adapter(adapter)
+    result = wrapped.evaluate_shutdown_policy(identity, traits)
     if inspect.isawaitable(result):
         result = await result
-    if isinstance(result, PolicyResult):
-        return result
-    if isinstance(result, Mapping):
-        return PolicyResult.from_mapping(result)
-    raise TypeError(f"Policy adapter returned unsupported type: {type(result).__name__}")
+    return PolicyResult.from_any(result)
 
 
 class BoundedPolicyEvaluator:
@@ -224,12 +314,33 @@ class BoundedPolicyEvaluator:
     def __init__(
         self,
         config: ServiceConfig,
-        adapter: PolicyAdapter | None = None,
-        remote_adapter: PolicyAdapter | None = None,
+        adapter: Any = None,
+        remote_adapter: Any = None,
     ) -> None:
         self._config = config
-        self._adapter = adapter
-        self._remote_adapter = remote_adapter
+        self._adapter = _wrap_candidate_adapter(adapter) if adapter is not None else None
+        self._remote_adapter = _wrap_candidate_adapter(remote_adapter) if remote_adapter is not None else None
+
+    async def close(self, timeout_seconds: float = 2.0) -> None:
+        """Flush any queued Flagsmith exposure events off the event loop within <= 2s (C02/A08)."""
+        for candidate in (self._adapter, self._remote_adapter):
+            close_fn = getattr(candidate, "close", None)
+            if callable(close_fn):
+                try:
+                    sig = inspect.signature(close_fn)
+                    if len(sig.parameters) >= 1:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(close_fn, timeout_seconds),
+                            timeout=timeout_seconds + 0.5,
+                        )
+                    else:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(close_fn),
+                            timeout=timeout_seconds + 0.5,
+                        )
+                except Exception:
+                    # Never block pod termination if analytics flush times out.
+                    pass
 
     def _safe_fallback(
         self,
@@ -239,12 +350,11 @@ class BoundedPolicyEvaluator:
         evaluated_at_utc: str,
         elapsed_ms: float,
         cache_revision: str | None = None,
-        exposure_status: str = "unavailable",
+        exposure_status: str = "not_evaluated",
         raw_mode: str | None = None,
         remote_used: bool = False,
         remote_ms: float = 0.0,
     ) -> PolicyDecision:
-        # A07/A08: On unavailable data or timeout, fall back to prestop_sleep with default timings.
         sleep_s = DEFAULT_PRESTOP_SLEEP_SECONDS
         effective_sleep = max(0.0, sleep_s - (remote_ms / 1000.0)) if remote_used else sleep_s
         return PolicyDecision(
@@ -312,7 +422,6 @@ class BoundedPolicyEvaluator:
                 fallback_reason=None,
             )
 
-        # Primary evaluation via C's local or offline adapter.
         if self._adapter is None:
             elapsed_ms = (time.monotonic() - start) * 1000.0
             return self._safe_fallback(
@@ -326,7 +435,7 @@ class BoundedPolicyEvaluator:
         remote_ms = 0.0
         try:
             raw_result = await _invoke_adapter(
-                self._adapter.evaluate_shutdown_policy,
+                self._adapter,
                 self._config.identity,
                 self._config.traits,
             )
@@ -354,7 +463,7 @@ class BoundedPolicyEvaluator:
             try:
                 raw_result = await asyncio.wait_for(
                     _invoke_adapter(
-                        self._remote_adapter.evaluate_shutdown_policy,
+                        self._remote_adapter,
                         self._config.identity,
                         self._config.traits,
                     ),
@@ -400,7 +509,6 @@ class BoundedPolicyEvaluator:
                 remote_ms=remote_ms,
             )
 
-        # Validate mode; never silently substitute invalid/missing mode without fallback evidence (A07).
         try:
             mode = ShutdownMode.parse(raw_result.mode)
         except ValueError as exc:
@@ -417,7 +525,6 @@ class BoundedPolicyEvaluator:
                 remote_ms=remote_ms,
             )
 
-        # In scored lab runs, `none` must never be applied as an experiment arm (A02).
         if self._config.run_context == RunContext.LAB and mode == ShutdownMode.NONE:
             elapsed_ms = (time.monotonic() - start) * 1000.0
             return self._safe_fallback(
@@ -437,15 +544,18 @@ class BoundedPolicyEvaluator:
             raw_result.drain_timeout_seconds,
         )
 
-        # A08: Account for remote fallback time inside sleep where applicable;
-        # for drain_then_exit, do NOT hide added latency — keep effective sleep at 0.0 and record evaluation_duration_ms.
         if mode in (ShutdownMode.PRESTOP_SLEEP, ShutdownMode.SLEEP_THEN_DRAIN):
-            effective_sleep = max(0.0, timings.prestop_sleep_seconds - (remote_ms / 1000.0)) if remote_used else timings.prestop_sleep_seconds
+            effective_sleep = (
+                max(0.0, timings.prestop_sleep_seconds - (remote_ms / 1000.0))
+                if remote_used
+                else timings.prestop_sleep_seconds
+            )
         else:
             effective_sleep = 0.0
 
         source = "flagsmith_remote_fallback" if remote_used else raw_result.evaluation_source
         elapsed_ms = (time.monotonic() - start) * 1000.0
+        combined_notes = tuple([*timings.notes, *raw_result.warnings])
 
         return PolicyDecision(
             mode=mode,
@@ -463,7 +573,9 @@ class BoundedPolicyEvaluator:
             remote_fallback_used=remote_used,
             remote_fallback_duration_ms=round(remote_ms, 3),
             raw_mode=str(raw_result.mode),
-            clamped=timings.clamped,
-            clamp_notes=timings.notes,
-            fallback_reason=None,
+            variant=raw_result.variant,
+            experiment_id=raw_result.experiment_id,
+            clamped=timings.clamped or any("clamped" in w for w in raw_result.warnings),
+            clamp_notes=combined_notes,
+            fallback_reason=raw_result.error,
         )

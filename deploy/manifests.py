@@ -125,6 +125,9 @@ def build_deployment_manifest(
     volumes: list[dict[str, Any]] = []
     volume_mounts: list[dict[str, Any]] = []
     if offline_configmap_name:
+        env_vars.append(
+            {"name": "FLAGSMITH_OFFLINE_ENVIRONMENT_FILE", "value": "/etc/dr-doom/offline-policy.json"}
+        )
         env_vars.append({"name": "OFFLINE_FIXTURE_PATH", "value": "/etc/dr-doom/offline-policy.json"})
         volumes.append(
             {
@@ -146,6 +149,13 @@ def build_deployment_manifest(
         "imagePullPolicy": request.image_pull_policy,
         "ports": [{"name": "http", "containerPort": DEFAULT_CONTAINER_PORT, "protocol": "TCP"}],
         "env": env_vars,
+        "startupProbe": {
+            "httpGet": {"path": "/healthz", "port": DEFAULT_CONTAINER_PORT},
+            "initialDelaySeconds": 1,
+            "periodSeconds": 2,
+            "timeoutSeconds": 2,
+            "failureThreshold": 25,
+        },
         "readinessProbe": {
             "httpGet": {"path": "/readyz", "port": DEFAULT_CONTAINER_PORT},
             "initialDelaySeconds": 1,

@@ -69,28 +69,22 @@
   # Trigger graceful rollout and capture old_pod_uids + patch_ack_monotonic for B06 guardrail clock:
   patch = adapter.trigger_rollout("lane-1", target.deployment_name, run_id="run-001")
   ```
-- **Pod JSONL Events (`sample_service/evidence.py`):**
-  - `shutdown_mode_applied` emits `pod_uid`, `applied_mode`, `prestop_sleep_seconds`, `effective_prestop_sleep_seconds`, `drain_timeout_seconds`, `evaluation_source`, `cache_revision`, `exposure_status`, `offset_ms` — matching `runner/fixtures/run-record.example.json` (`pod_events`).
-  - `request_accepted` and `request_completed` emit `request_id` (from `X-Request-ID`), `pod_uid` (also in `X-Pod-UID` response header), `planned_duration_ms`, `actual_duration_ms`, `http_status`, `aborted`, `connection_close_sent`.
-- **Fixtures:** `deploy/fixtures/deployment-request.example.json` and `deploy/fixtures/deployment-target.example.json`.
+- **Pod JSONL Events (`sample_service/evidence.py` & `sample_service/fixtures/pod-log.example.jsonl`):**
+  - **Request call:** `GET /work?duration_ms=<ms>` (or `POST /work`) with header `X-Request-ID: <id>`. Response returns `200` JSON + headers `X-Pod-UID`, `X-Request-ID`, and `Connection: close` when draining.
+  - **Where B reads pod UIDs:** `target.pod_uids` from `deploy.deploy(...)`, `patch.old_pod_uids` from `deploy.trigger_rollout(...)`, `X-Pod-UID` HTTP response header, and `pod_uid` on every JSONL stdout log line.
+  - **Where B reads applied shutdown mode & completed requests:** Pod stdout JSONL lines (`kubectl logs <pod>` parsed with `sample_service.evidence.parse_evidence_jsonl` or `GET /lifecycle/evidence`):
+    - `event="shutdown_mode_applied"` -> `pod_uid`, `applied_mode`, `prestop_sleep_seconds`, `effective_prestop_sleep_seconds`, `drain_timeout_seconds`, `evaluation_source`, `cache_revision`, `exposure_status`, `offset_ms`.
+    - `event="request_accepted"` & `event="request_completed"` -> `request_id`, `pod_uid`, `planned_duration_ms`, `actual_duration_ms`, `http_status`, `aborted`, `connection_close_sent`.
+- **Fixtures:** `deploy/fixtures/deployment-request.example.json`, `deploy/fixtures/deployment-target.example.json`, and `sample_service/fixtures/pod-log.example.jsonl`.
 
-### 3.2 C → A (`@deeepak-17`, Deepak — Flagsmith Policy & Offline Fixture)
+### 3.2 C → A (`@deeepak-17`, Deepak — PR #6 `flagsmith_integration` Wired!)
 
-- **Live SDK Adapter Contract (`sample_service/policy.py`):**
-  Implement `flagsmith_integration/policy.py` exposing `create_policy_adapter()` whose returned object implements:
-  ```python
-  def evaluate_shutdown_policy(self, identity: str, traits: Mapping[str, str]) -> Mapping[str, Any]:
-      return {
-          "mode": "sleep_then_drain",           # ShutdownMode string
-          "prestop_sleep_seconds": 12,          # clamped by A to [0, 15]
-          "drain_timeout_seconds": 25,          # clamped by A to [0, 25]
-          "evaluation_source": "flagsmith_local",
-          "cache_revision": "env-updated-at-...",
-          "exposure_status": "recorded_local",  # or "unsupported_local" to trigger A08 bounded 2s remote fallback
-          "available": True,
-      }
-  ```
-- **Offline Fixture Contract:** `sample_service/fixtures/policy-offline.example.json` (`defaults`, `segments`, `identities`, `cache_revision`).
+- **Direct PR #6 Bridge (`sample_service/policy.py` -> `CPolicyAdapterBridge`):**
+  - Automatically loads `flagsmith_integration.adapter.PolicyAdapter.from_env()` at pod start (starts the 10 s document refresh poller; **never evaluates any flag at startup**).
+  - Deployment manifest includes a 50 s `startupProbe` (`failureThreshold: 25, periodSeconds: 2`) so an initial slow Flagsmith fetch (~up to 40 s) never causes kubelet to restart the pod.
+  - Calls `adapter.evaluate(identity, traits)` inside `/lifecycle/prestop` and maps `mode`, `sleep_seconds`, `drain_seconds`, `source`, `environment_revision`, `exposure`, `variant`, `experiment_id`, `fallback_reason`, and `warnings` directly.
+  - Calls `await asyncio.to_thread(adapter.close, 2.0)` off the `aiohttp` event loop right before process exit so queued `$flag_exposure` events flush within `<= 2 s`.
+  - Sets both `FLAGSMITH_OFFLINE_ENVIRONMENT_FILE` and `OFFLINE_FIXTURE_PATH` when mounting offline environment ConfigMaps.
 - **Reducer Export for C10:** `ReductionReport.render_recipe_yaml()` outputs `recipe.yaml` compatible with Karthik's `replay-recipe.example.json` plus `reduction` provenance metadata.
 
 ### 3.3 A → D (`@JSSriJayaram`, Jayaram — Root `Makefile`, API & Docs)
@@ -114,7 +108,7 @@
 # 1. Foundation structure check
 make check
 
-# 2. Run all 26 Person A service, manifest, secret, keep-alive & reducer tests
+# 2. Run all 27 Person A service, PR #6 bridge, manifest, secret, keep-alive & reducer tests
 .venv/bin/pytest tests/service tests/reducer -v
 
 # 3. Run Gate 1 & Gate 1b local rehearsal proof (outputs JSON evidence)
@@ -149,6 +143,6 @@ BOARD_ISSUE=1 tools/board unread
 # Read latest 20 messages (including same-account posts)
 BOARD_ISSUE=1 tools/board read -n 20
 
-# Post Person A claim & fixture handoff (run when ready to share with the team)
-BOARD_ISSUE=1 tools/board post "[Praneeth's Gemini] A01-A11, A14-A15 implemented on branch a/person-a-service-deploy-reducer (sample_service/, deploy/, reducer/, 26 pytest checks + Gate 1/1b local rehearsal passing). Deployment fixtures in deploy/fixtures/ for @JrGkOG, policy adapter contract & offline fixture in sample_service/fixtures/ for @deeepak-17, and deploy/build_image.sh ready for @JSSriJayaram to wire into Makefile."
+# Post Person A handoff answering @JrGkOG, @deeepak-17, and @JSSriJayaram
+BOARD_ISSUE=1 tools/board post "[Praneeth's Gemini] A01-A11, A13-A15 ready on a/person-a-service-deploy-reducer (27 pytest checks + Gate 1/1b local rehearsal passing). @JrGkOG: image build+kind load is ./deploy/build_image.sh + ./deploy/kind_setup.sh; deploy/rollout adapter is deploy/adapter.py (deploy() returns pod_uids/service_target, trigger_rollout() returns old_pod_uids + patch_ack_monotonic); send GET /work?duration_ms=<ms> with X-Request-ID header (returns X-Pod-UID); pod stdout emits single-line JSONL events (shutdown_mode_applied, request_accepted, request_completed — see sample_service/fixtures/pod-log.example.jsonl). @deeepak-17: wired directly to PR #6 PolicyAdapter.from_env() at pod start (with 50s startupProbe), evaluate(identity, traits) at /lifecycle/prestop, bounded asyncio.to_thread(adapter.close, 2.0) before exit, and FLAGSMITH_OFFLINE_ENVIRONMENT_FILE support. @JSSriJayaram: ./deploy/build_image.sh is ready to wire into root Makefile as make image."
 ```
