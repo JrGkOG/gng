@@ -1,0 +1,2 @@
+# Pinned runtime dependencies for reducer/ (Python 3.12, verified on 2026-11-26)
+PyYAML==6.0.4
