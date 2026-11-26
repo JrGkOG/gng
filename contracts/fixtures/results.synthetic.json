@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "source": "synthetic",
+  "profiles": [
+    {
+      "profile": "short_api",
+      "arms": [
+        {"mode": "prestop_sleep", "runs": 4, "eligible_runs": 4, "dropped_requests": 0},
+        {"mode": "sleep_then_drain", "runs": 4, "eligible_runs": 3, "dropped_requests": 0}
+      ],
+      "native_statistics": null,
+      "guardrail_source": "ledger",
+      "tie_break": "shorter_guardrail_time",
+      "decision": "inconclusive",
+      "decision_reason": "synthetic fixture: no native statistics",
+      "winner_mode": null
+    }
+  ],
+  "exclusions": ["synthetic-run-x: fallback decision"]
+}
