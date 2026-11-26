@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "mode": "sleep_then_drain",
+  "prestop_sleep_seconds": 12.0,
+  "effective_prestop_sleep_seconds": 12.0,
+  "drain_timeout_seconds": 25.0,
+  "evaluation_source": "flagsmith_offline_synthetic_fixture",
+  "cache_revision": "synthetic-rev-001",
+  "exposure_status": "offline_no_exposure",
+  "identity": "sim-short_api-example-001",
+  "traits": {
+    "traffic": "simulated",
+    "workload_profile": "short_api"
+  },
+  "run_context": "offline",
+  "evaluated_at_utc": "2026-11-26T06:45:00.000Z",
+  "evaluation_duration_ms": 0.42,
+  "remote_fallback_used": false,
+  "remote_fallback_duration_ms": 0.0,
+  "raw_mode": "sleep_then_drain",
+  "clamped": false,
+  "clamp_notes": [],
+  "fallback_reason": null
+}
