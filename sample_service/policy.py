@@ -74,11 +74,16 @@ class PolicyResult:
 
         # If C's adapter already fell back due to unavailable data, preserve its exact fallback_reason.
         available = bool(data.get("available", True))
-        if source == "fallback" and fallback_reason in {
-            "local_environment_unavailable",
-            "no_flagsmith_configuration",
-            "client_unavailable",
-        }:
+        reason_str = str(fallback_reason) if fallback_reason else ""
+        if source == "fallback" and (
+            reason_str
+            in {
+                "local_environment_unavailable",
+                "no_flagsmith_configuration",
+                "client_unavailable",
+            }
+            or reason_str.startswith(("local_init_error:", "offline_file_unavailable:"))
+        ):
             available = False
 
         raw_warnings = data.get("warnings") or ()
@@ -283,6 +288,10 @@ def _wrap_candidate_adapter(obj: Any) -> Any:
 
 def load_policy_adapter(config: ServiceConfig) -> Any:
     """Resolve C's policy adapter at pod startup (starts 10s poller only; NEVER evaluates flags at startup)."""
+    # 0. Forced replay / `none` demo baseline runs never query Flagsmith (A09).
+    if config.force_mode:
+        return None
+
     # 1. Explicit adapter module override (`module:callable_or_class`)
     if config.policy_adapter_module:
         module_name, _, attr_name = config.policy_adapter_module.partition(":")
@@ -355,8 +364,14 @@ class BoundedPolicyEvaluator:
         self._adapter = _wrap_candidate_adapter(adapter) if adapter is not None else None
         self._remote_adapter = _wrap_candidate_adapter(remote_adapter) if remote_adapter is not None else None
 
-    async def close(self, timeout_seconds: float = 2.0) -> None:
-        """Flush any queued Flagsmith exposure events off the event loop within <= 2s (C02/A08)."""
+    async def close(self, timeout_seconds: float = 2.0) -> tuple[float, str | None]:
+        """Flush any queued Flagsmith exposure events off the event loop within <= 2s (C02/A08).
+
+        Returns `(duration_ms, error_or_none)` so callers can record bounded flush telemetry in
+        `process_exiting` evidence without ever blocking pod termination.
+        """
+        started = time.monotonic()
+        errors: list[str] = []
         for candidate in (self._adapter, self._remote_adapter):
             close_fn = getattr(candidate, "close", None)
             if callable(close_fn):
@@ -372,9 +387,11 @@ class BoundedPolicyEvaluator:
                             asyncio.to_thread(close_fn),
                             timeout=timeout_seconds + 0.5,
                         )
-                except Exception:
+                except Exception as exc:
                     # Never block pod termination if analytics flush times out.
-                    pass
+                    errors.append(f"{type(exc).__name__}:{exc}")
+        elapsed_ms = round((time.monotonic() - started) * 1000.0, 3)
+        return elapsed_ms, ("; ".join(errors) if errors else None)
 
     def _safe_fallback(
         self,

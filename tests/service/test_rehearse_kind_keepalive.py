@@ -5,6 +5,7 @@ from __future__ import annotations
 from tests.service.rehearse_kind import (
     CLIENT,
     build_keepalive_comparison,
+    build_live_flip_report,
     reconcile_rehearsal_result,
 )
 
@@ -112,3 +113,100 @@ def test_client_script_supports_both_pooled_and_non_pooled_connectors() -> None:
     assert "force_close=True" in CLIENT
     assert "keepalive_timeout=60" in CLIENT
     assert "warmup-" in CLIENT
+
+
+def test_gate1b_comparison_fails_verification_if_sleep_then_drain_has_pooled_disconnects() -> None:
+    """Issue #7 #6: 81/85 with pooled ServerDisconnectedError drops must NOT be marked verified."""
+    np_rows = [{"id": "long-18s", "status": 200, "pod": "old-np", "conn_hdr": "close", "warmup": False}]
+    ka_rows = [
+        {"id": "warmup-00", "status": 200, "pod": "old-ka", "conn_hdr": None, "warmup": True},
+        {"id": "long-18s", "status": 200, "pod": "old-ka", "conn_hdr": "close", "warmup": False},
+        {"id": "short-050", "error": "ServerDisconnectedError", "detail": "closed", "warmup": False},
+    ]
+
+    non_pooled = reconcile_rehearsal_result(
+        mode="sleep_then_drain",
+        keepalive_mode="non-pooled",
+        namespace="lane-1",
+        run_id="g1-np",
+        image="dr-doom-sample:local",
+        old_pod_uid="old-np",
+        wall_start=1_700_000_000.0,
+        durations_s={"whole_rehearsal": 24.0},
+        client_rows=np_rows,
+        evidence=_sample_evidence("sleep_then_drain", idle_closed=0, conn_close_sent=True),
+    )
+    pooled = reconcile_rehearsal_result(
+        mode="sleep_then_drain",
+        keepalive_mode="pooled",
+        namespace="lane-1",
+        run_id="g1-ka",
+        image="dr-doom-sample:local",
+        old_pod_uid="old-ka",
+        wall_start=1_700_000_030.0,
+        durations_s={"whole_rehearsal": 25.0},
+        client_rows=ka_rows,
+        evidence=_sample_evidence("sleep_then_drain", idle_closed=3, conn_close_sent=True),
+    )
+
+    report = build_keepalive_comparison(non_pooled, pooled)
+    assert report["long_requests_drained"] is True
+    assert report["zero_client_failures"] is False
+    assert report["keepalive_contract_verified"] is False
+
+
+def test_build_live_flip_report_verifies_live_mode_and_revision_change() -> None:
+    r1_ev = [
+        {
+            "event": "shutdown_mode_applied",
+            "applied_mode": "prestop_sleep",
+            "variant": "control",
+            "evaluation_source": "local",
+            "cache_revision": "2026-11-26T11:00:00+00:00",
+            "exposure_status": "not_in_experiment",
+            "fallback_reason": None,
+        },
+        {"event": "process_exiting"},
+    ]
+    r2_ev = [
+        {
+            "event": "shutdown_mode_applied",
+            "applied_mode": "sleep_then_drain",
+            "variant": "sleep_then_drain",
+            "evaluation_source": "local",
+            "cache_revision": "2026-11-26T11:02:00+00:00",
+            "exposure_status": "not_in_experiment",
+            "fallback_reason": None,
+        },
+        {"event": "process_exiting"},
+    ]
+    r1 = reconcile_rehearsal_result(
+        mode="live-flip",
+        keepalive_mode="non-pooled",
+        namespace="demo",
+        run_id="g1-live-flip-np",
+        image="dr-doom-sample:local",
+        old_pod_uid="pod-1",
+        wall_start=1_700_000_000.0,
+        durations_s={"whole_rehearsal": 20.0},
+        client_rows=[],
+        evidence=r1_ev,
+    )
+    r2 = reconcile_rehearsal_result(
+        mode="live-flip",
+        keepalive_mode="non-pooled",
+        namespace="demo",
+        run_id="g1-live-flip-np",
+        image="dr-doom-sample:local",
+        old_pod_uid="pod-2",
+        wall_start=1_700_000_040.0,
+        durations_s={"whole_rehearsal": 25.0},
+        client_rows=[],
+        evidence=r2_ev,
+    )
+    report = build_live_flip_report(r1, r2)
+    assert report["zero_redeploy"] is True
+    assert report["both_evaluated_from_live_local_cache"] is True
+    assert report["mode_changed"] is True
+    assert report["revision_changed"] is True
+    assert report["flag_flip_verified"] is True

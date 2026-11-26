@@ -11,9 +11,12 @@ WORKDIR /app
 
 COPY sample_service/requirements.txt /app/sample_service/requirements.txt
 COPY flagsmith_integration /app/flagsmith_integration
-RUN pip install --no-cache-dir -r /app/sample_service/requirements.txt && \
-    if [ -f /app/flagsmith_integration/requirements.txt ]; then \
-      pip install --no-cache-dir -r /app/flagsmith_integration/requirements.txt; \
+RUN if [ -f /app/flagsmith_integration/requirements.txt ]; then \
+      pip install --no-cache-dir \
+        -r /app/sample_service/requirements.txt \
+        -r /app/flagsmith_integration/requirements.txt; \
+    else \
+      pip install --no-cache-dir -r /app/sample_service/requirements.txt; \
     fi
 
 COPY sample_service /app/sample_service
