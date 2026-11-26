@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "examples": [
+    {
+      "verdict": "PASS",
+      "reason": "all_requests_completed",
+      "baseline": {"expected": 2, "completed": 2, "failed": 0, "unobserved": 0},
+      "rollout": {"expected": 2, "completed": 2, "failed": 0, "unobserved": 0}
+    },
+    {
+      "verdict": "FAIL",
+      "reason": "failure_predicate_matched",
+      "baseline": {"expected": 2, "completed": 2, "failed": 0, "unobserved": 0},
+      "rollout": {"expected": 2, "completed": 1, "failed": 1, "unobserved": 0}
+    },
+    {
+      "verdict": "INCONCLUSIVE",
+      "reason": "baseline_failed",
+      "baseline": {"expected": 2, "completed": 1, "failed": 1, "unobserved": 0},
+      "rollout": null
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "profile": "short_api",
+  "seed": 42,
+  "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "shutdown_mode": "sleep_then_drain",
+  "termination_grace_seconds": 50,
+  "prestop_sleep_seconds": 12,
+  "drain_timeout_seconds": 25,
+  "client_settings": {
+    "http_version": "1.1",
+    "concurrency": 8,
+    "max_connections": 8,
+    "max_keepalive_connections": 0,
+    "timeout_ms": 2000
+  },
+  "requests": [
+    {"request_id": "request-0001", "offered_offset_ms": 0, "duration_ms": 400},
+    {"request_id": "request-0002", "offered_offset_ms": 100, "duration_ms": 250}
+  ],
+  "rollout_offset_ms": 150,
+  "failure_predicate": "request_dropped"
+}
