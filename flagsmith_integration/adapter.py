@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,8 @@ from flagsmith_integration.policy import (
 logger = logging.getLogger(__name__)
 
 ENVIRONMENT_REFRESH_SECONDS = 10
+# The live rehearsal gate closes when the last successful document fetch is older than this.
+GATE_MAX_DOCUMENT_AGE_SECONDS = 3 * ENVIRONMENT_REFRESH_SECONDS
 EVENT_FLUSH_INTERVAL_SECONDS = 10.0
 EVENTS_CLOSE_TIMEOUT_SECONDS = 2.0  # plan: remote calls on the shutdown path are bounded to 2 s
 TRAIT_TYPES = (str, int, float, bool)
@@ -153,6 +156,24 @@ def _log_decision(decision: PolicyDecision) -> PolicyDecision:
     return decision
 
 
+class _FreshnessTrackingFlagsmith(Flagsmith):
+    """Records when the environment document was last fetched successfully.
+
+    SDK 6.7.0's update_environment swallows fetch errors and keeps the previous
+    document, so the document's own updated_at cannot reveal an outage. A fresh
+    LocalEvaluation object is created only on success, which is what we detect.
+    """
+
+    last_successful_fetch: float | None = None  # time.monotonic()
+
+    def update_environment(self) -> None:
+        before = getattr(self, "_local_evaluation", None)
+        super().update_environment()
+        after = getattr(self, "_local_evaluation", None)
+        if after is not None and after is not before:
+            self.last_successful_fetch = time.monotonic()
+
+
 class PolicyAdapter:
     def __init__(
         self,
@@ -161,12 +182,14 @@ class PolicyAdapter:
         source: str,
         unavailable_reason: str | None = None,
         offline_revision: str | None = None,
+        gate_max_document_age_seconds: float = GATE_MAX_DOCUMENT_AGE_SECONDS,
     ) -> None:
         self._client = client
         self._source = source
         self._unavailable_reason = unavailable_reason
         self._offline_revision = offline_revision
         self._events_enabled = source == "local"
+        self._gate_max_document_age_seconds = gate_max_document_age_seconds
 
     @classmethod
     def local(
@@ -176,13 +199,14 @@ class PolicyAdapter:
         api_url: str | None = None,
         events_api_url: str | None = None,
         refresh_seconds: float = ENVIRONMENT_REFRESH_SECONDS,
+        gate_max_document_age_seconds: float = GATE_MAX_DOCUMENT_AGE_SECONDS,
     ) -> PolicyAdapter:
         """Local evaluation with events on. Blocks once at startup for the first document fetch."""
         if api_url and not events_api_url:
             logger.warning("api_url is overridden but events_api_url is not: exposure events go to Flagsmith cloud")
         url_option = {"events_api_url": events_api_url} if events_api_url else {}
         try:
-            client = Flagsmith(
+            client = _FreshnessTrackingFlagsmith(
                 environment_key=environment_key,
                 api_url=api_url,
                 enable_local_evaluation=True,
@@ -195,7 +219,7 @@ class PolicyAdapter:
         except Exception as error:  # e.g. ValueError for a non-"ser." key; never log the key
             logger.error("Flagsmith local evaluation init failed: %s", type(error).__name__)
             return cls(None, source="local", unavailable_reason=f"local_init_error:{type(error).__name__}")
-        return cls(client, source="local")
+        return cls(client, source="local", gate_max_document_age_seconds=gate_max_document_age_seconds)
 
     @classmethod
     def offline(cls, environment_file: str | os.PathLike[str]) -> PolicyAdapter:
@@ -229,6 +253,13 @@ class PolicyAdapter:
         updated_at = getattr(self._client, "_environment_updated_at", None)
         return updated_at.isoformat() if updated_at else None
 
+    def _is_stale(self) -> bool:
+        """Live only: offline documents are fixed by design and never go stale."""
+        fetched_at = getattr(self._client, "last_successful_fetch", None)
+        if self._source != "local" or fetched_at is None:
+            return False
+        return time.monotonic() - fetched_at > self._gate_max_document_age_seconds
+
     def _has_local_data(self) -> bool:
         try:
             self._client.get_identity_segments("__policy_adapter_probe__")
@@ -252,6 +283,8 @@ class PolicyAdapter:
             if not self._has_local_data():
                 return self._gate(False, "fallback", None, "local_environment_unavailable")
             revision = self._revision()
+            if self._is_stale():
+                return self._gate(False, "fallback", revision, "local_environment_stale")
             flag = _get_flag(self._client.get_environment_flags(), REHEARSALS_FLAG)
         except Exception as error:  # the runner must always get an answer
             logger.exception("Rehearsals gate check failed")

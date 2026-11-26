@@ -130,3 +130,43 @@ def test_gate_reads_refreshed_value_at_call_time(fake):
         adapter.close()
     assert (gate.enabled, gate.source) == (True, "local")
     assert json.loads(json.dumps(gate.to_dict()))["enabled"] is True
+
+
+def wait_for(predicate, timeout: float) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def test_live_gate_closes_when_refresh_fails_and_reopens_on_recovery(fake):
+    # Karthik's P1 on PR #6: SDK 6.7.0 keeps the last document after a failed refresh.
+    fake.document = with_rehearsals(DOCUMENT, enabled=True)
+    adapter = PolicyAdapter.local(
+        TEST_KEY, api_url=fake.api_url, events_api_url=fake.base_url,
+        refresh_seconds=0.2, gate_max_document_age_seconds=0.8,
+    )
+    try:
+        assert adapter.rehearsals_enabled().enabled is True
+
+        fake.document_status = 503  # lose connectivity; the cached document stays enabled
+        assert wait_for(lambda: not adapter.rehearsals_enabled().enabled, timeout=3)
+        stale = adapter.rehearsals_enabled()
+        assert (stale.enabled, stale.source, stale.reason) == (False, "fallback", "local_environment_stale")
+        assert stale.environment_revision == "2026-11-26T00:00:00+00:00"
+
+        fake.document_status = 200  # a successful refresh reopens it
+        assert wait_for(lambda: adapter.rehearsals_enabled().enabled, timeout=3)
+        assert adapter.rehearsals_enabled().reason is None
+    finally:
+        adapter.close(timeout_seconds=0.1)
+
+
+def test_default_gate_freshness_limit_is_three_refresh_intervals():
+    from flagsmith_integration.adapter import ENVIRONMENT_REFRESH_SECONDS, GATE_MAX_DOCUMENT_AGE_SECONDS
+
+    assert GATE_MAX_DOCUMENT_AGE_SECONDS == 3 * ENVIRONMENT_REFRESH_SECONDS
