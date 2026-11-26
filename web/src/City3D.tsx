@@ -8,7 +8,7 @@ export function sign(text: string, sub: string, color: string) {
   const c = document.createElement("canvas");
   c.width = 512; c.height = 160;
   const g = c.getContext("2d")!;
-  g.fillStyle = "rgba(5,10,8,.82)"; g.fillRect(0, 0, 512, 160);
+  g.fillStyle = "rgba(20,6,30,.82)"; g.fillRect(0, 0, 512, 160);
   g.strokeStyle = color; g.lineWidth = 6; g.strokeRect(3, 3, 506, 154);
   g.textAlign = "center";
   const fit = (t: string, px: number, family: string) => { let s = px; do { g.font = `${family.startsWith("italic") ? "italic " : ""}${s}px ${family.replace("italic ", "")}`; s -= 2; } while (g.measureText(t).width > 480 && s > 10); };
@@ -19,8 +19,33 @@ export function sign(text: string, sub: string, color: string) {
   return s;
 }
 
+/** Vice-style palm silhouette, original. */
+function palmTree() {
+  const g = new THREE.Group();
+  const dark = new THREE.MeshBasicMaterial({ color: 0x1a0626 });
+  const glow = new THREE.LineBasicMaterial({ color: 0xff4fa3, transparent: true, opacity: 0.8 });
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 8; i++) pts.push(new THREE.Vector3(Math.sin(i / 8) * 1.6, i * 1.1, 0));
+  const trunk = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.22, 5), dark);
+  g.add(trunk);
+  const top = pts[pts.length - 1];
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2;
+    const f: THREE.Vector3[] = [];
+    for (let j = 0; j <= 6; j++) {
+      const r = j * 0.75;
+      f.push(new THREE.Vector3(top.x + Math.cos(a) * r, top.y + 0.6 * j - 0.12 * j * j, Math.sin(a) * r));
+    }
+    const curve = new THREE.CatmullRomCurve3(f);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.12, 3), dark));
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(14)), glow));
+  }
+  return g;
+}
+
+
 /** Original gothic spire: iron tower, pointed roof, glowing emerald slit windows and gold edges. */
-function palm() {
+function spire() {
   const g = new THREE.Group();
   const h = 7 + Math.random() * 7;
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.6, h, 1.6), new THREE.MeshBasicMaterial({ color: 0x0b140f }));
@@ -54,7 +79,7 @@ export default function City3D({ pods }: { pods: PodBlip[] }) {
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x07140d, 35, 130);
+    scene.fog = new THREE.Fog(0x3a0f4a, 35, 130);
     const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 300);
     camera.position.set(0, 5, 16);
 
@@ -63,14 +88,14 @@ export default function City3D({ pods }: { pods: PodBlip[] }) {
       transparent: true, fog: false, uniforms: { t: { value: 0 } },
       vertexShader: "varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
       fragmentShader: `uniform float t; varying vec2 v; void main(){
-        vec3 c=mix(vec3(.05,.35,.2),vec3(.22,1.,.53),v.y);
+        vec3 c=mix(vec3(1.,.25,.55),vec3(1.,.82,.3),v.y);
         float band=step(.5,fract((v.y+t*.03)*14.)); gl_FragColor=vec4(c, v.y<.48? band:1.); }`,
     }));
     sun.position.set(0, 10, -100);
     scene.add(sun);
 
     // road grid
-    const grid = new THREE.GridHelper(400, 160, 0xd4af37, 0x1d5a38);
+    const grid = new THREE.GridHelper(400, 160, 0xff4fa3, 0x39ff88);
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.45;
     scene.add(grid);
@@ -88,7 +113,7 @@ export default function City3D({ pods }: { pods: PodBlip[] }) {
     // palms along both sides
     const palms = new THREE.Group();
     for (let i = 0; i < 16; i++) {
-      const p = palm();
+      const p = i % 3 === 0 ? spire() : palmTree();
       const side = i % 2 ? 1 : -1;
       p.position.set(side * (11 + (i % 3) * 2), 0, -8 * Math.floor(i / 2) + 6);
       p.rotation.y = side > 0 ? Math.PI : 0;

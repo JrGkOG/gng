@@ -411,3 +411,19 @@ h2 { background: linear-gradient(90deg, #d4af37, #f5e6a8, #39ff88); -webkit-back
 .scene3d { background: radial-gradient(ellipse at 50% 0%, #1d5a38 0%, #050a08 75%); border-color: rgba(212,175,55,.3); }
 .radar { box-shadow: 0 0 0 2px #39ff88, 0 8px 24px rgba(0,0,0,.5); }
 .script-sign { transform: none; margin: 0 0 14px; animation: none; }
+
+/* 🌇 doom citadel inside a vice-style sunset (first page) */
+.hero { background: linear-gradient(180deg, #120318 0%, #3a0f4a 28%, #a3226e 55%, #ff6a3d 78%, #ffb347 92%, #1d5a38 100%); }
+.hero::after { background: linear-gradient(90deg, rgba(18,3,24,.88) 0%, rgba(18,3,24,.35) 48%, transparent 72%); }
+.hero h1 { font-style: italic; text-shadow: 4px 4px 0 #3a0f4a, 0 0 26px rgba(57,255,136,.35); }
+h1 em.neon { color: #39ff88; -webkit-text-stroke: 2px #ff4fa3; text-shadow: 0 0 10px #39ff88, 0 0 28px #ff4fa3, 5px 5px 0 #3a0f4a; }
+.script-sign { color: #ffd27a; text-shadow: 0 0 6px #ff4fa3, 0 0 22px #ff4fa3, 0 0 44px rgba(57,255,136,.5); }
+.kicker, .lede { color: #ffe6f2; }
+.hero .stat b { color: #fff; text-shadow: 3px 3px 0 #3a0f4a, 0 0 16px rgba(57,255,136,.4); }
+.hero .stat:first-child b { color: #39ff88; }
+.marquee { background: linear-gradient(90deg, #ff4fa3, #ff8a3d, #ffd27a, #39ff88); color: #120318; border: 0; }
+.nav .logo { color: #fff; } .nav .logo span { color: #39ff88; }
+.intro { background: radial-gradient(circle at 50% 70%, #ff8a3d 0%, #a3226e 30%, #3a0f4a 60%, #120318 85%); }
+.intro-card b { font-style: italic; text-shadow: 6px 6px 0 #3a0f4a, 0 0 40px #39ff88; }
+.intro-sub { background: linear-gradient(90deg, #ff4fa3, #ffd27a); color: #120318; }
+.mask { filter: drop-shadow(0 0 22px #39ff88) drop-shadow(0 0 40px rgba(255,79,163,.5)); }
