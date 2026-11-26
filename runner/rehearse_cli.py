@@ -5,6 +5,7 @@ import asyncio
 from dataclasses import replace
 from pathlib import Path
 import subprocess
+import sys
 from uuid import uuid4
 
 from kubernetes import client, config
@@ -90,7 +91,7 @@ def _error_code(error: BaseException) -> str:
     return type(error).__name__
 
 
-def run_command(args: argparse.Namespace) -> int:
+def _run_command(args: argparse.Namespace) -> int:
     profile = TrafficProfile(args.profile)
     count, interval = (64, 600) if profile is TrafficProfile.SHORT_API else (40, 1_000)
     plan = plan_workload(profile, seed=args.seed, request_count=count, request_interval_ms=interval,
@@ -128,14 +129,18 @@ def run_command(args: argparse.Namespace) -> int:
     return {"pass": 0, "fail": 1, "inconclusive": 2}[verdict]
 
 
+def run_command(args: argparse.Namespace) -> int:
+    try:
+        return _run_command(args)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"doom rehearse: {error}", file=sys.stderr)
+        return 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="doom rehearse", description=__doc__)
     add_arguments(parser)
-    args = parser.parse_args()
-    try:
-        return run_command(args)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        parser.exit(2, f"doom rehearse: {error}\n")
+    return run_command(parser.parse_args())
 
 
 if __name__ == "__main__":
