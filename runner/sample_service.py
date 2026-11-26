@@ -1,9 +1,13 @@
 """Consume the HTTP and JSONL evidence contract published by Person A."""
 
+import asyncio
 from collections.abc import Iterable
 import json
+from time import monotonic
 
 import httpx
+from kubernetes.client import CoreV1Api
+from kubernetes.client.exceptions import ApiException
 
 from runner.evidence import PodObservation
 from runner.scored_run import ServiceEvidence
@@ -66,3 +70,39 @@ def collect_service_evidence(
         tuple(decisions.values()),
         frozenset(request_id for request_id, success in completed.items() if success),
     )
+
+
+class PodLogCapture:
+    """Keep the first observed copy of each line before Kubernetes removes a pod."""
+
+    def __init__(self, core: CoreV1Api, namespace: str, started_at: float) -> None:
+        self._core = core
+        self._namespace = namespace
+        self._started_at = started_at
+        self._lines: dict[str, int] = {}
+
+    async def capture(self, pod_names: Iterable[str]) -> None:
+        names = sorted(set(pod_names))
+
+        async def read(name: str) -> str:
+            try:
+                return await asyncio.to_thread(
+                    self._core.read_namespaced_pod_log, name, self._namespace,
+                    _request_timeout=2, tail_lines=10_000,
+                )
+            except ApiException as error:
+                if error.status == 404:
+                    return ""
+                raise
+
+        snapshots = await asyncio.gather(*(read(name) for name in names))
+        observed = max(0, round((monotonic() - self._started_at) * 1_000))
+        for snapshot in snapshots:
+            for line in snapshot.splitlines():
+                self._lines.setdefault(line, observed)
+
+    def evidence(self, run_id: str, original_pod_uids: frozenset[str]) -> ServiceEvidence:
+        return collect_service_evidence(
+            ((offset, line) for line, offset in self._lines.items()),
+            run_id=run_id, original_pod_uids=original_pod_uids,
+        )

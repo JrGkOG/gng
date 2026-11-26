@@ -1,6 +1,7 @@
 """Observe a Deployment rollout using the official Kubernetes client."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from time import monotonic
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ async def observe_rollout(
     started_at: float,
     observation_timeout_seconds: float,
     poll_seconds: float = 0.25,
+    capture_logs: Callable[[tuple[str, ...]], Awaitable[None]] | None = None,
 ) -> RolloutEvidence:
     """Patch the sample Deployment and collect first-observed rollout evidence."""
     if not pod_selector.strip() or poll_seconds <= 0 or observation_timeout_seconds <= 0:
@@ -38,7 +40,8 @@ async def observe_rollout(
     def offset() -> int:
         return round((monotonic() - started_at) * 1_000)
 
-    old = frozenset(pod.metadata.uid for pod in await list_pods())
+    original_pods = await list_pods()
+    old = frozenset(pod.metadata.uid for pod in original_pods)
     if not old:
         raise ValueError("no original pods matched the sample selector")
     marker = uuid4().hex
@@ -93,6 +96,8 @@ async def observe_rollout(
                 ready_replacement_uids=replacements, desired_replicas=desired,
             )
             guardrail_complete = timing.guardrail_complete_offset_ms
+            if capture_logs is not None:
+                await capture_logs(tuple(pod.metadata.name for pod in pods))
         if deployment_complete is not None and guardrail_complete is not None:
             break
         await asyncio.sleep(min(poll_seconds, max(0, deadline - monotonic())))

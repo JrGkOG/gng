@@ -33,3 +33,23 @@ class SampleContractTests(unittest.TestCase):
         self.assertEqual(evidence.completed_request_ids, {"ok"})
         self.assertEqual(len(evidence.shutdown_events), 1)
         self.assertEqual(evidence.shutdown_events[0].offset_ms, 15)
+
+
+class PodLogCaptureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_keeps_observed_old_pod_evidence_after_log_endpoint_disappears(self):
+        from time import monotonic
+        from unittest.mock import Mock
+
+        from kubernetes.client.exceptions import ApiException
+        from runner.sample_service import PodLogCapture
+
+        core = Mock()
+        line = json.dumps(dict(schema_version=1, run_id="run", pod_uid="old",
+                               event="shutdown_mode_applied", applied_mode="sleep_then_drain"))
+        core.read_namespaced_pod_log.side_effect = [line, ApiException(status=404)]
+        capture = PodLogCapture(core, "lane-1", monotonic())
+        await capture.capture(("sample-old",))
+        await capture.capture(("sample-old",))
+        evidence = capture.evidence("run", frozenset({"old"}))
+        self.assertEqual([event.applied_mode for event in evidence.shutdown_events],
+                         ["sleep_then_drain"])
