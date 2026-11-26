@@ -68,10 +68,10 @@ def main() -> int:
     if not args.context.startswith("kind-"):
         parser.error("--context must be a local kind context")
 
-    document = yaml.safe_load(args.recipe.read_text())
-    if not isinstance(document, dict):
-        parser.error("recipe must be a mapping")
     try:
+        document = yaml.safe_load(args.recipe.read_text())
+        if not isinstance(document, dict):
+            raise ValueError("recipe must be a mapping")
         recipe = load_recipe(document)
         if recipe.synthetic:
             raise ValueError("recipe is synthetic")
@@ -84,7 +84,7 @@ def main() -> int:
         ).strip()
         if actual_digest != recipe.image_digest:
             raise ValueError("local image digest does not match the recipe")
-    except (ValueError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
         parser.error(str(error))
 
     try:

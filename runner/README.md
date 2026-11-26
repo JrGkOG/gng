@@ -11,3 +11,15 @@ The runner implements deterministic traffic, SQLite evidence, baseline-first rep
 Live kind timing, native conversion delivery, and verified replay against the selected settings require the team handoffs. Synthetic status and fixture measurements must be kept out of experiment results.
 
 See [PLAN.md](PLAN.md) for the 34-slice review checklist.
+
+### Offline repair comparison
+
+With A's kind replay adapter available, build and load the recorded sample image into your disposable kind cluster. Run the same recipe against its losing mode and the proposed repair:
+
+```bash
+python -m runner.offline_repair artifacts/recipe.yaml \
+  --image dr-doom-sample:local --context kind-dr-doom \
+  --repair-mode sleep_then_drain --out artifacts/repair-report.json
+```
+
+The command checks the local image ID against the recipe, allocates fresh namespaces, and records every baseline and rollout verdict. Exit 0 means the comparison verified the repair. Exit 1 means verification failed, and exit 2 means the comparison was inconclusive or the command rejected its inputs. No cloud key is needed.
