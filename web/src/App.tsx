@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import DoomStreet3D from "./DoomStreet3D";
+import DoomHero from "./DoomHero";
 import ReplayRun3D from "./ReplayRun3D";
 import Skyline3D from "./Skyline3D";
 import Stones from "./Stones";
@@ -277,7 +277,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <DoomStreet3D pods={pods} />
+      <DoomHero pods={pods} />
       <div className="poster-eyebrow" aria-hidden>dr doom · rollout lab · flagsmith decides how the old pod falls</div>
       <p className="kicker poster-date">29 · 11 · 26 is rollout day</p>
       <h1>

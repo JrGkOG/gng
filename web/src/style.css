@@ -556,3 +556,29 @@ section.panel { position: relative; }
 @keyframes core { 50% { filter: drop-shadow(0 0 16px #8fe3ff) drop-shadow(0 0 34px #4fc3ff); } }
 @media (prefers-reduced-motion: reduce) { .shield-throw { opacity: 1; } }
 .shield-throw { top: 46px; }
+
+/* 🎭 doom hero image with live effects */
+.hero > .doom-hero { position: absolute; right: 0; top: 0; bottom: 0; height: 100%; aspect-ratio: 850 / 720; max-width: none; right: -4%; z-index: 0; overflow: hidden;
+  -webkit-mask: linear-gradient(90deg, transparent 0%, #000 22%); mask: linear-gradient(90deg, transparent 0%, #000 22%); }
+.doom-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 55% 30%;
+  transform: translate(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -10px)) scale(1.02); animation: kenburns 24s ease-in-out infinite alternate; filter: contrast(1.06) saturate(1.05); }
+@keyframes kenburns { to { scale: 1.06; } }
+.doom-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.siren { position: absolute; width: 34%; aspect-ratio: 1; border-radius: 50%; pointer-events: none; mix-blend-mode: screen; filter: blur(30px); opacity: .55; }
+.siren.left { left: -6%; top: 18%; animation: sirenL .5s steps(1) infinite; }
+.siren.right { right: -8%; top: 36%; animation: sirenR .5s steps(1) infinite; }
+@keyframes sirenL { 0% { background: radial-gradient(circle, rgba(255,42,75,.8), transparent 60%); } 50% { background: radial-gradient(circle, rgba(30,107,255,.8), transparent 60%); } }
+@keyframes sirenR { 0% { background: radial-gradient(circle, rgba(30,107,255,.8), transparent 60%); } 50% { background: radial-gradient(circle, rgba(255,42,75,.8), transparent 60%); } }
+.spot { all: unset; position: absolute; width: 26px; height: 26px; margin: -13px; cursor: pointer; z-index: 2; }
+.spot i { position: absolute; inset: 0; border-radius: 50%; border: 2px solid #18f27a; background: rgba(24,242,122,.25); box-shadow: 0 0 14px #18f27a; }
+.spot i::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; border: 1px solid #18f27a; animation: ping 1.8s ease-out infinite; }
+@keyframes ping { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+.spot-card { position: absolute; right: 34px; top: 50%; transform: translateY(-50%) translateX(10px); width: 240px; padding: 12px 14px; border-radius: 10px;
+  background: rgba(6,8,13,.88); border: 1px solid rgba(24,242,122,.5); backdrop-filter: blur(8px); display: grid; gap: 4px;
+  opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; }
+.spot.on .spot-card { opacity: 1; transform: translateY(-50%); }
+.spot-card b { font: 700 13px "Cinzel", serif; letter-spacing: .06em; color: #18f27a; text-transform: uppercase; }
+.spot-card span { font: 12px/1.45 var(--sans); color: #c7d0dc; }
+.spot:focus-visible i { outline: 2px solid #fff; outline-offset: 3px; }
+@media (max-width: 900px) { .hero > .doom-hero { max-width: 100%; opacity: .45; -webkit-mask: none; mask: none; } .spot { display: none; } }
+@media (prefers-reduced-motion: reduce) { .doom-hero img, .siren { animation: none; } }
