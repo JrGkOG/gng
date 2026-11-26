@@ -265,7 +265,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <City3D pods={pods} lossRate={total ? lost / total : 0} />
+      <City3D pods={pods} />
       <div className="script-sign" aria-hidden>San Draincisco</div>
       <p className="kicker">san draincisco · 50 s grace period · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
       <h1>

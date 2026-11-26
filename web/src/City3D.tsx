@@ -44,14 +44,13 @@ function palm() {
 }
 
 /**
- * Grace City: requests (glowing dots) drive down the road into an OLD POD and a NEW POD.
- * The share of requests that turn red and fall equals the selected run's loss rate.
+ * San Draincisco: an OLD POD and a NEW POD at the end of a neon road, Flagsmith above.
  * Palms line the road; a cursor spotlight lights up the road and nearby requests.
  */
-export default function City3D({ pods, lossRate }: { pods: PodBlip[]; lossRate: number }) {
+export default function City3D({ pods }: { pods: PodBlip[] }) {
   const host = useRef<HTMLDivElement>(null);
-  const live = useRef({ pods, lossRate });
-  live.current = { pods, lossRate };
+  const live = useRef({ pods });
+  live.current = { pods };
 
   useEffect(() => {
     const el = host.current!;
@@ -116,28 +115,13 @@ export default function City3D({ pods, lossRate }: { pods: PodBlip[]; lossRate: 
     const oldSign = sign("OLD POD", "draining · preStop", "#ff2e88");
     const newSign = sign("NEW POD", "ready · taking traffic", "#2de2e6");
     oldSign.position.set(-4.5, 9.2, POD_Z); newSign.position.set(4.5, 9.2, POD_Z);
-    const reqSign = sign("EVERY CAR = 1 REQUEST", "yellow → old pod · cyan → new pod · red = lost", "#ffe14d");
-    reqSign.position.set(0, 2.8, 1); reqSign.scale.set(6.4, 2, 1);
     const flagSign = sign("FLAGSMITH", "picks the shutdown mode", "#b14cff");
     flagSign.position.set(0, 13.4, POD_Z - 2); flagSign.scale.set(6, 1.9, 1);
-    scene.add(oldSign, newSign, reqSign, flagSign);
+    scene.add(oldSign, newSign, flagSign);
     // beam from Flagsmith sign to the old pod
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.2, 6), new THREE.MeshBasicMaterial({ color: 0xb14cff, transparent: true, opacity: 0.7 }));
     beam.position.set(-2.2, 11.2, POD_Z - 1); beam.rotation.z = -0.9;
     scene.add(beam);
-
-    // requests: instanced glowing dots in two lanes
-    const N = 40;
-    const reqMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const reqs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 0.32, 1.7), reqMat, N); // car body
-    const cabin = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.28, 0.8), new THREE.MeshBasicMaterial({ color: 0x12041f }), N);
-    const lampGeo = new THREE.BoxGeometry(0.75, 0.08, 0.05);
-    const tail = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({ color: 0xff3b3b }), N);
-    scene.add(cabin, tail);
-    const state = Array.from({ length: N }, (_, i) => ({ z: 4 - (i / N) * 26 - (i % 2) * 0.6, lane: i % 2 ? 1 : -1, x: 0, y: 0.6, lost: false, fall: 0 }));
-    const dummy = new THREE.Object3D();
-    const cOk = new THREE.Color(0xffe14d), cNew = new THREE.Color(0x2de2e6), cLost = new THREE.Color(0xff3b3b), cHot = new THREE.Color(0xfff6b0);
-    scene.add(reqs);
 
     const resize = () => {
       const w = el.clientWidth, h = el.clientHeight;
@@ -168,8 +152,8 @@ export default function City3D({ pods, lossRate }: { pods: PodBlip[]; lossRate: 
     function tick() {
       raf = 0;
       if (!visible) return;
-      const t = clock.getElapsedTime(), dt = Math.min(0.05, clock.getDelta() || 0.016);
-      const { pods: ps, lossRate: loss } = live.current;
+      const t = clock.getElapsedTime();
+      const { pods: ps } = live.current;
       const oldGone = ps.length > 0 && ps.some((p) => p.gone);
 
       if (!reduced) {
@@ -185,33 +169,6 @@ export default function City3D({ pods, lossRate }: { pods: PodBlip[]; lossRate: 
       oldPod.position.y += ((oldGone ? -4 : 3.5) - oldPod.position.y) * 0.03;
       (oldPod.material as THREE.MeshBasicMaterial).opacity = oldGone ? 0.35 : 0.9;
       oldSign.material.opacity = oldGone ? 0.4 : 1;
-
-      state.forEach((s, i) => {
-        if (!reduced) s.z -= dt * 9;
-        if (s.z < POD_Z + 2.5) { // arrived: respawn behind the camera, decide its fate
-          s.z = 4 + Math.random() * 2; s.fall = 0;
-          s.lost = Math.random() < loss;
-          s.lane = Math.random() < (oldGone ? 0.15 : 0.5) ? -1 : 1;
-        }
-        const toward = Math.max(0, Math.min(1, (4 - s.z) / 26));
-        s.x = s.lane * (1.6 + 2.9 * toward);
-        if (s.lost && s.z < -8) { s.fall += dt * 9; }
-        s.y = 0.6 - s.fall * s.fall * 0.2;
-        const near = Math.hypot(s.x - spot.position.x, s.z - spot.position.z) < 3.2;
-        const spin = s.lost && s.z < -8 ? s.fall * 1.5 : 0;
-        dummy.position.set(s.x, s.y - 0.4, s.z);
-        dummy.rotation.set(0, spin, spin * 0.6);
-        dummy.scale.setScalar(near ? 1.25 : 1);
-        dummy.updateMatrix();
-        reqs.setMatrixAt(i, dummy.matrix);
-        dummy.position.y += 0.28; dummy.position.z += 0.15; dummy.updateMatrix();
-        cabin.setMatrixAt(i, dummy.matrix);
-        dummy.position.y -= 0.22; dummy.position.z += 0.72; dummy.updateMatrix();
-        tail.setMatrixAt(i, dummy.matrix);
-        reqs.setColorAt(i, near ? cHot : s.lost && s.z < -8 ? cLost : s.lane > 0 ? cNew : cOk);
-      });
-      reqs.instanceMatrix.needsUpdate = true; cabin.instanceMatrix.needsUpdate = true; tail.instanceMatrix.needsUpdate = true;
-      if (reqs.instanceColor) reqs.instanceColor.needsUpdate = true;
 
       (sun.material as THREE.ShaderMaterial).uniforms.t.value = t;
       beam.visible = Math.sin(t * 3) > -0.6;
