@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import City3D from "./City3D";
 import ReplayRun3D from "./ReplayRun3D";
 import Skyline3D from "./Skyline3D";
+import Crew from "./Crew";
 import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
 
 const POLL_MS = 3000;
@@ -265,6 +266,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
   return (
     <header className="hero">
       <City3D pods={pods} lossRate={total ? lost / total : 0} />
+      <div className="script-sign" aria-hidden>San Draincisco</div>
       <p className="kicker">san draincisco · 50 s grace period · a rollout replaces the old pod · flagsmith picks how it shuts down</p>
       <h1>
         <span className="line"><span>No request</span></span>
@@ -476,6 +478,11 @@ export default function App() {
               <a className="cta" onPointerMove={magnet} onPointerLeave={(e) => (e.currentTarget.style.transform = "")} download="dr-doom-results.json" href={`data:application/json,${encodeURIComponent(JSON.stringify(results.data, null, 2))}`}>Download results bundle ↓</a>
             </>
           )}
+        </section>
+        <section className="panel reveal">
+          <District name="THE CREW" why="four people, four parts of one rollout lab" />
+          <div className="panel-head"><h2><span className="num">04</span> Meet the crew</h2><span className="mono small">who built which part of Dr Doom</span></div>
+          <Crew />
         </section>
       </main>
       <footer className="foot mono small">Dr Doom · San Draincisco · observed failure → bounded reproducer → tested settings → CI</footer>
