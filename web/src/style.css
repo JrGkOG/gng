@@ -207,7 +207,6 @@ body:not(.custom-cursor) .cur-dot, body:not(.custom-cursor) .cur-ring { display:
 body { background: linear-gradient(180deg, #12041f 0%, #2a0a45 30%, #12041f 70%) fixed; }
 .hero { position: relative; overflow: hidden; border-radius: 0 0 28px 28px; margin: 0 calc(-1 * clamp(16px, 4vw, 56px)); padding-left: clamp(16px, 4vw, 56px); padding-right: clamp(16px, 4vw, 56px);
   background: linear-gradient(180deg, #2b0b4a 0%, #8a1f6e 45%, #ff6a3d 78%, #ffb03b 100%); min-height: 78vh; }
-.hero > *:not(.sunset) { position: relative; z-index: 1; }
 .sunset { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
 .sunset .sea rect { fill: #ffd1e6; opacity: .35; animation: shimmer 3s ease-in-out infinite alternate; }
 .sunset .sea rect:nth-child(even) { animation-delay: -1.5s; }
@@ -292,3 +291,34 @@ body.shake main { animation: shake .45s cubic-bezier(.36,.07,.19,.97); }
 
 @media (max-width: 700px) { .radar { width: 84px; height: 84px; } .cinematic .panel-head { padding-right: 96px; } }
 @media (prefers-reduced-motion: reduce) { .slam span { transform: none; opacity: 1; } .letterbox { display: none; } }
+
+/* 🌆 3D Kube City */
+.hero { background: linear-gradient(180deg, #12041f 0%, #2a0a45 35%, #8a1f6e 70%, #ff6a3d 100%); min-height: 88vh; }
+.hero > .city3d { position: absolute; inset: 0; z-index: 0; }
+.city3d canvas { width: 100% !important; height: 100% !important; display: block; }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(18,4,31,.85) 0%, rgba(18,4,31,.35) 45%, transparent 70%); }
+.hero > *:not(.city3d) { position: relative; z-index: 1; }
+h1 { font-size: clamp(56px, 10vw, 150px); }
+
+/* intro title card */
+.intro { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; align-content: center; gap: 28px; cursor: pointer;
+  background: radial-gradient(circle at 50% 60%, #ff2e88 0%, #6b1a7a 35%, #12041f 75%); transition: opacity .8s, transform .8s; }
+.intro.out { opacity: 0; transform: scale(1.08); pointer-events: none; }
+.intro-card { display: grid; justify-items: center; transform: rotate(-4deg); animation: cardDrop .9s cubic-bezier(.2,1.5,.3,1) both; }
+@keyframes cardDrop { from { transform: rotate(-20deg) scale(2.2); opacity: 0; } }
+.intro-card b { font: italic 400 clamp(72px, 16vw, 220px)/.9 var(--serif); color: #fff4ec; text-shadow: 6px 6px 0 #12041f, 0 0 40px #ff2e88; letter-spacing: .02em; }
+.intro-card b i { color: #ffe14d; font-style: inherit; }
+.intro-sub { font: italic 400 clamp(22px, 4vw, 44px) var(--serif); color: #12041f; background: #ffe14d; padding: 2px 18px; transform: rotate(3deg); margin-top: -6px; letter-spacing: .3em; }
+.intro-bar { width: min(420px, 70vw); height: 6px; background: rgba(255,255,255,.15); border-radius: 6px; overflow: hidden; }
+.intro-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ffe14d, #ff2e88); animation: load 2.4s cubic-bezier(.6,0,.2,1) both; transform-origin: left; }
+@keyframes load { from { transform: scaleX(0); } }
+.intro-tip { max-width: min(560px, 85vw); text-align: center; color: #ffe9f3; font-size: 13px; animation: rise .8s .6s both; }
+.intro-skip { position: absolute; bottom: 24px; }
+
+/* passed / failed stamp on mission cards */
+.stamp { position: absolute; right: 18px; bottom: 18px; font: italic 400 22px var(--serif); text-transform: uppercase; letter-spacing: .08em;
+  padding: 2px 12px; border: 3px solid; transform: rotate(-12deg); animation: stamp .5s .9s cubic-bezier(.2,1.8,.3,1) both; }
+.stamp.pass { color: #9dffb0; border-color: #9dffb0; } .stamp.fail { color: var(--red); border-color: var(--red); }
+@keyframes stamp { from { transform: rotate(-12deg) scale(3); opacity: 0; } }
+.card { padding-bottom: 60px; }

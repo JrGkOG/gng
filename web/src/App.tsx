@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import City3D from "./City3D";
 import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
 
 const POLL_MS = 3000;
@@ -174,23 +175,36 @@ const MODE_HUE: Record<string, string> = {
 };
 const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 
-/** Original retro sunset: striped sun, sea lines, palm silhouettes. */
-const Sunset = () => (
-  <svg className="sunset" viewBox="0 0 1200 520" preserveAspectRatio="xMidYMax slice" aria-hidden>
-    <defs>
-      <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ffe14d" /><stop offset=".55" stopColor="#ff8a3d" /><stop offset="1" stopColor="#ff2e88" /></linearGradient>
-      <mask id="stripes"><rect width="1200" height="520" fill="#fff" />{[0, 1, 2, 3, 4, 5].map((i) => <rect key={i} y={300 + i * 22} width="1200" height={3 + i * 2} fill="#000" />)}</mask>
-    </defs>
-    <circle cx="820" cy="330" r="190" fill="url(#sun)" mask="url(#stripes)" />
-    <g className="sea">{[0, 1, 2, 3, 4, 5, 6].map((i) => <rect key={i} x={-50} y={432 + i * 13} width="1300" height="2" />)}</g>
-    <g className="palms" fill="#14051f">
-      <path d="M150 520 C160 420 170 330 200 250 L210 252 C185 330 178 420 172 520Z" />
-      <path d="M205 250 C160 210 110 215 60 245 C110 225 160 228 200 258Z M205 250 C230 195 280 180 330 190 C285 195 245 215 210 258Z M205 250 C170 180 140 160 100 160 C140 175 170 205 200 255Z M205 250 C260 230 310 250 340 290 C300 260 255 250 210 258Z M205 250 C200 200 215 170 240 145 C222 180 215 215 212 255Z" />
-      <path d="M1040 520 C1035 450 1030 390 1010 330 L1018 328 C1040 390 1046 450 1050 520Z" />
-      <path d="M1014 330 C980 300 945 300 910 320 C945 308 980 312 1010 336Z M1014 330 C1035 290 1075 282 1110 292 C1075 294 1045 308 1018 338Z M1014 330 C990 285 965 272 935 272 C965 284 990 304 1010 336Z M1014 330 C1055 318 1090 334 1110 362 C1080 342 1050 336 1018 338Z" />
-    </g>
-  </svg>
-);
+const TIPS = [
+  "TIP: drain_then_exit stops taking new requests before it finishes the old ones.",
+  "TIP: the old pod picks its shutdown mode at preStop, straight from Flagsmith.",
+  "TIP: one replica, maxSurge 1, maxUnavailable 0. No shortcuts in Kube City.",
+  "TIP: a request that never answered counts as lost, not as a pass.",
+];
+
+/** Title-card loading screen shown once per visit. */
+function Intro() {
+  const [phase, setPhase] = useState<"on" | "out" | "off">(() => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on"));
+  const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
+  useEffect(() => {
+    if (phase !== "on") return;
+    const a = setTimeout(() => setPhase("out"), 2600), b = setTimeout(() => setPhase("off"), 3400);
+    return () => { clearTimeout(a); clearTimeout(b); };
+  }, [phase]);
+  if (phase === "off") return null;
+  return (
+    <div className={`intro ${phase}`} onClick={() => setPhase("out")} role="presentation">
+      <div className="intro-card">
+        <span className="mono small">a kubernetes story</span>
+        <b>DR<i>/</i>DOOM</b>
+        <span className="intro-sub">KUBE CITY</span>
+      </div>
+      <div className="intro-bar"><i /></div>
+      <p className="mono intro-tip">{tip}</p>
+      <span className="mono small intro-skip">click to skip</span>
+    </div>
+  );
+}
 
 /** 0–5 stars that light up as requests get lost. */
 function Wanted({ lost, total }: { lost: number; total: number }) {
@@ -233,22 +247,22 @@ function Slam({ text, tone }: { text: string; tone: "good" | "bad" | "meh" }) {
   return <div ref={ref} className={`slam ${tone}`}><span>{text}</span></div>;
 }
 
-function Hero({ runs }: { runs: RunSummary[] }) {
+function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: boolean }[] }) {
   const total = runs.reduce((n, r) => n + r.requests_total, 0);
   const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
   return (
     <header className="hero">
-      <Sunset />
-      <p className="kicker">Kubernetes shutdown lab · Flagsmith decides at preStop · live from kind</p>
+      <City3D pods={pods} />
+      <p className="kicker">welcome to kube city · every pod has to die sometime · flagsmith decides how</p>
       <h1>
-        <span className="line"><span>Every rollout <em className="neon">drops</em> someone.</span></span>
-        <span className="line"><span className="outline">Find who.</span></span>
+        <span className="line"><span>No request</span></span>
+        <span className="line"><span>gets <em className="neon">left behind.</em></span></span>
       </h1>
       <Wanted lost={lost} total={total} />
       <div className="stats">
-        <Stat label="runs" value={runs.length} />
-        <Stat label="requests offered" value={total} />
-        <Stat label="lost (failed + not observed)" value={lost} warn={lost > 0} />
+        <Stat label="missions" value={runs.length} />
+        <Stat label="requests on the street" value={total} />
+        <Stat label="requests lost" value={lost} warn={lost > 0} />
       </div>
     </header>
   );
@@ -295,6 +309,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
       <div className="mission mono">mission</div>
+      {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed + r.requests_unobserved === 0 ? "passed" : "failed"}</div>}
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
         {r.synthetic && <span className="tag">synthetic</span>}
@@ -320,7 +335,7 @@ function Timeline({ run }: { run: RunRecord }) {
       <div className="letterbox top" /><div className="letterbox bottom" />
       <Radar run={run} />
       <div className="panel-head">
-        <h2><span className="num">02</span> Timeline <em>{run.run_id}</em></h2>
+        <h2><span className="num">02</span> Replay <em>{run.run_id}</em></h2>
         {run.synthetic && <span className="tag">synthetic fixture · not a measured run</span>}
       </div>
       <p className="mono small">identity {run.assignment.identity} · assigned <b style={{ color: hue(run.assignment.assigned_mode) }}>{run.assignment.assigned_mode}</b> · seed {run.seed}</p>
@@ -350,7 +365,7 @@ function Profile({ p }: { p: ProfileResult }) {
   const most = Math.max(1, ...p.arms.map((a) => a.runs));
   return (
     <article className="profile electric">
-      <Slam text={p.decision === "winner" ? `${p.profile}: winner found` : p.decision === "inconclusive" ? `${p.profile}: inconclusive` : `${p.profile}: ${p.decision}`}
+      <Slam text={p.decision === "winner" ? "mission passed · new shutdown unlocked" : p.decision === "inconclusive" ? "mission incomplete · keep the control" : p.decision === "control" ? "mission passed · control holds" : "mission failed · no data"}
         tone={p.decision === "winner" ? "good" : p.decision === "unavailable" ? "bad" : "meh"} />
       <div className="verdict" data-d={p.decision}>
         <span className="mono small">{p.profile}</span>
@@ -387,12 +402,16 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const run = usePoll<RunRecord>(selected && `/api/v1/runs/${encodeURIComponent(selected)}`);
   const list = runs?.ok ? runs.data.runs : [];
+  const pods = run?.ok ? [...new Set(run.data.pod_events.map((e) => e.pod_uid))].map((uid) => ({
+    uid, gone: run.data.pod_events.some((e) => e.pod_uid === uid && e.kind === "deleted"),
+  })) : [];
   useScrollReveal();
   useScrollFx();
 
   return (
     <>
       <Sparks />
+      <Intro />
       <div className="progress" aria-hidden />
       <Cursor />
       <CursorGlow />
@@ -403,10 +422,10 @@ export default function App() {
         <span className="mono small">{runs?.ok ? "api connected" : runs ? "api unreachable" : "connecting…"}<span className={`dot ${runs?.ok ? "state-completed" : "state-error"}`} /></span>
       </nav>
       <main>
-        <Hero runs={list} />
+        <Hero runs={list} pods={pods} />
 
         <section className="panel reveal">
-          <div className="panel-head"><h2><span className="num">01</span> Runs</h2><span className="mono small">pick one to replay its timeline</span></div>
+          <div className="panel-head"><h2><span className="num">01</span> Missions</h2><span className="mono small">pick a mission to watch the replay</span></div>
           {!runs ? <p className="mono">loading…</p> : !runs.ok ? <Err error={runs.error} /> : list.length === 0 ? <p className="mono">No runs yet.</p> : (
             <div className="cards">
               {list.map((r, i) => <RunCard key={r.run_id} i={i} r={r} active={r.run_id === selected} onPick={() => setSelected(r.run_id)} />)}
@@ -418,7 +437,7 @@ export default function App() {
 
         <section className="panel reveal">
           <div className="panel-head">
-            <h2><span className="num">03</span> Verdict</h2>
+            <h2><span className="num">03</span> Mission result</h2>
             {results?.ok && <span className="tag">{results.data.source}{results.data.synthetic && results.data.source !== "synthetic" ? " · synthetic" : ""}</span>}
           </div>
           {!results ? <p className="mono">loading…</p> : !results.ok ? (
@@ -432,7 +451,7 @@ export default function App() {
           )}
         </section>
       </main>
-      <footer className="foot mono small">Dr Doom · observed failure → bounded reproducer → tested settings → CI</footer>
+      <footer className="foot mono small">Dr Doom · Kube City · observed failure → bounded reproducer → tested settings → CI</footer>
     </>
   );
 }
