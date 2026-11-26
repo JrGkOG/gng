@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Repeatable local kind cluster + lane-1..4 & demo namespace setup (A05, A11).
+# Never commits or prints Flagsmith keys; injects runtime Secret only from local git-ignored .env.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLUSTER_NAME="${KIND_CLUSTER_NAME:-dr-doom}"
+KIND_CONFIG="${KIND_CONFIG:-$ROOT_DIR/deploy/kind-config.yaml}"
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
+INJECT_SECRETS="${INJECT_SECRETS:-1}"
+SECRET_NAME="flagsmith-runtime-secret"
+
+for bin in docker kind kubectl; do
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    echo "error: required binary '$bin' not found on PATH" >&2
+    exit 1
+  fi
+done
+
+if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+  echo "[deploy/kind_setup] kind cluster '$CLUSTER_NAME' already exists."
+else
+  echo "[deploy/kind_setup] Creating kind cluster '$CLUSTER_NAME' using $KIND_CONFIG..."
+  kind create cluster --name "$CLUSTER_NAME" --config "$KIND_CONFIG"
+fi
+
+kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
+
+echo "[deploy/kind_setup] Applying isolated lane namespaces (lane-1..4, demo)..."
+kubectl apply -f "$ROOT_DIR/deploy/manifests/namespace-lanes.yaml"
+
+if [[ "$INJECT_SECRETS" == "1" && -f "$ENV_FILE" ]]; then
+  FLAGSMITH_KEY="$(
+    grep -E '^[[:space:]]*FLAGSMITH_ENVIRONMENT_KEY=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" | xargs || true
+  )"
+  if [[ -n "$FLAGSMITH_KEY" ]]; then
+    for ns in lane-1 lane-2 lane-3 lane-4 demo; do
+      kubectl -n "$ns" create secret generic "$SECRET_NAME" \
+        --from-literal="FLAGSMITH_ENVIRONMENT_KEY=${FLAGSMITH_KEY}" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    done
+    echo "[deploy/kind_setup] Runtime Flagsmith Secret '$SECRET_NAME' injected into lane-1..4 and demo (key redacted)."
+  else
+    echo "[deploy/kind_setup] No FLAGSMITH_ENVIRONMENT_KEY in $ENV_FILE; running without live Secret (offline/CI safe)."
+  fi
+else
+  echo "[deploy/kind_setup] Skipping Flagsmith Secret injection (offline/CI mode)."
+fi
+
+echo "[deploy/kind_setup] Ready. Cluster='kind-${CLUSTER_NAME}', namespaces=lane-1..4,demo."

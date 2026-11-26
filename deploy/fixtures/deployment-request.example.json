@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "run_id": "example-001",
+  "namespace": "lane-1",
+  "identity": "sim-short_api-example-001",
+  "traits": {
+    "workload_profile": "short_api",
+    "traffic": "simulated"
+  },
+  "pinned_image": "dr-doom-sample:local",
+  "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "run_context": "lab",
+  "replicas": 1,
+  "force_mode": null,
+  "offline_fixture_path": null,
+  "allow_remote_fallback": false,
+  "service_type": "ClusterIP",
+  "node_port": null
+}

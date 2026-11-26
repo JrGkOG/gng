@@ -1,0 +1,20 @@
+# Audited reference Service template for Dr Doom sample_service (A05)
+apiVersion: v1
+kind: Service
+metadata:
+  name: dr-doom-example-001-svc
+  namespace: lane-1
+  labels:
+    app.kubernetes.io/name: dr-doom-sample
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/run-id: example-001
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: dr-doom-sample
+    dr-doom.io/run-id: example-001
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

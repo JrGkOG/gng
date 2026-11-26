@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "run_id": "example-001",
+  "namespace": "lane-1",
+  "deployment_name": "dr-doom-example-001-dep",
+  "service_name": "dr-doom-example-001-svc",
+  "pod_uids": [
+    "synthetic-pod-example-001-1"
+  ],
+  "pod_names": [
+    "dr-doom-example-001-dep-synthetic-0"
+  ],
+  "service_target": "http://127.0.0.1:8080",
+  "cluster_dns_target": "http://dr-doom-example-001-svc.lane-1.svc.cluster.local:80",
+  "pinned_image": "dr-doom-sample:local",
+  "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "termination_grace_seconds": 50,
+  "run_context": "lab",
+  "identity": "sim-short_api-example-001",
+  "traits": {
+    "workload_profile": "short_api",
+    "traffic": "simulated"
+  },
+  "secret_injected": false
+}

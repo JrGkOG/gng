@@ -1,0 +1,99 @@
+# Audited reference Deployment template for Dr Doom sample_service (A05, C2, C16)
+# Runtime deployments are generated via deploy/manifests.py; never store Flagsmith keys here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dr-doom-example-001-dep
+  namespace: lane-1
+  labels:
+    app.kubernetes.io/name: dr-doom-sample
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/run-id: example-001
+    dr-doom.io/run-context: lab
+    dr-doom.io/profile: short_api
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dr-doom-sample
+      dr-doom.io/run-id: example-001
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dr-doom-sample
+        app.kubernetes.io/part-of: dr-doom
+        dr-doom.io/run-id: example-001
+        dr-doom.io/run-context: lab
+        dr-doom.io/profile: short_api
+      annotations:
+        dr-doom.io/rollout-nonce: initial
+    spec:
+      terminationGracePeriodSeconds: 50
+      containers:
+        - name: sample-service
+          image: dr-doom-sample:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: RUN_ID
+              value: example-001
+            - name: RUN_CONTEXT
+              value: lab
+            - name: IDENTITY
+              value: sim-short_api-example-001
+            - name: WORKLOAD_PROFILE
+              value: short_api
+            - name: TRAFFIC_LABEL
+              value: simulated
+            - name: ALLOW_REMOTE_FALLBACK
+              value: "false"
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: FLAGSMITH_ENVIRONMENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: flagsmith-runtime-secret
+                  key: FLAGSMITH_ENVIRONMENT_KEY
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 1
+            periodSeconds: 1
+            timeoutSeconds: 1
+            successThreshold: 1
+            failureThreshold: 1
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              httpGet:
+                path: /lifecycle/prestop
+                port: http
