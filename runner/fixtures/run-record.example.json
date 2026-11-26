@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "run_id": "example-001",
+  "state": "completed",
+  "profile": "short_api",
+  "seed": 42,
+  "client_settings": {
+    "http_version": "1.1",
+    "concurrency": 8,
+    "max_connections": 8,
+    "max_keepalive_connections": 0,
+    "timeout_ms": 2000
+  },
+  "assignment": {
+    "identity": "sim-short_api-example-001",
+    "assigned_mode": "sleep_then_drain"
+  },
+  "requests": [
+    {
+      "request_id": "example-001-0001",
+      "offered_offset_ms": 1000,
+      "planned_duration_ms": 200,
+      "sent_offset_ms": 1005,
+      "accepted_offset_ms": 1010,
+      "finished_offset_ms": 1215,
+      "outcome": "completed",
+      "http_status": 200,
+      "error_kind": null,
+      "pod_uid": "synthetic-old-pod"
+    }
+  ],
+  "pod_events": [
+    {
+      "pod_uid": "synthetic-old-pod",
+      "kind": "shutdown_mode_applied",
+      "offset_ms": 1110,
+      "applied_mode": "sleep_then_drain"
+    },
+    {
+      "pod_uid": "synthetic-new-pod",
+      "kind": "ready",
+      "offset_ms": 1400
+    },
+    {
+      "pod_uid": "synthetic-old-pod",
+      "kind": "deleted",
+      "offset_ms": 13200
+    }
+  ],
+  "rollout": {
+    "old_pod_uids": ["synthetic-old-pod"],
+    "planned_offset_ms": 1100,
+    "patch_ack_offset_ms": 1105,
+    "deployment_complete_offset_ms": 1450,
+    "guardrail_complete_offset_ms": 13200
+  },
+  "errors": [],
+  "exclusions": [],
+  "artifacts": []
+}
