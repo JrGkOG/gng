@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from kubernetes.client import AppsV1Api, CoreV1Api
 
+from runner.endpoints import EndpointObserver
 from runner.evidence import PodObservation
 from runner.rehearsal import RolloutEvidence
 from runner.rollout import RolloutTiming, rollout_timing
@@ -26,6 +27,7 @@ async def observe_rollout(
     observation_timeout_seconds: float,
     poll_seconds: float = 0.25,
     capture_logs: Callable[[tuple[str, ...]], Awaitable[None]] | None = None,
+    endpoints: EndpointObserver | None = None,
 ) -> RolloutEvidence:
     """Patch the sample Deployment and collect first-observed rollout evidence."""
     if not pod_selector.strip() or poll_seconds <= 0 or observation_timeout_seconds <= 0:
@@ -44,6 +46,7 @@ async def observe_rollout(
     old = frozenset(pod.metadata.uid for pod in original_pods)
     if not old:
         raise ValueError("no original pods matched the sample selector")
+    events = list(await asyncio.to_thread(endpoints.sample, offset())) if endpoints is not None else []
     marker = uuid4().hex
     patched = await asyncio.to_thread(
         apps.patch_namespaced_deployment, deployment, namespace,
@@ -60,7 +63,6 @@ async def observe_rollout(
     guardrail_complete = None
     deleted: set[str] = set()
     ready: set[str] = set()
-    events: list[PodObservation] = []
 
     while monotonic() < deadline:
         current = await asyncio.to_thread(
@@ -98,6 +100,8 @@ async def observe_rollout(
             guardrail_complete = timing.guardrail_complete_offset_ms
             if capture_logs is not None:
                 await capture_logs(tuple(pod.metadata.name for pod in pods))
+        if endpoints is not None:
+            events.extend(await asyncio.to_thread(endpoints.sample, offset()))
         if deployment_complete is not None and guardrail_complete is not None:
             break
         await asyncio.sleep(min(poll_seconds, max(0, deadline - monotonic())))

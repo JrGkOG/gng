@@ -47,13 +47,12 @@ B10 and B11 moved to A in revision 2. B provides replay support but does not own
 
 ## Current verification
 
-**28 slices meet their local checks:** 01–11, 13–17, 19–26, 28–30, and 33. Kubernetes unit tests use mocked observations. The HTTP workload and service completion evidence were verified against A's built image. These checks do not establish live experiment results.
+**29 slices meet their local checks:** 01–17, 19–26, 28–30, and 33. Kubernetes unit tests use mocked observations. The HTTP workload and service completion evidence were verified against A's built image. These checks do not establish live experiment results.
 
-The earlier count of 29 included slice 12. Its ledger persistence and pod log capture are implemented, but endpoint observation is incomplete. The six remaining acceptance checks are:
+The audit found slice 12 had persistence but no endpoint observer. It now captures EndpointSlice changes as pod-linked events and passes a transition test. The five remaining acceptance checks are:
 
 | Slice | Status | Dependency and remaining work |
 |---|---|---|
-| 12 | Partial | B can finish this independently. Capture live EndpointSlice changes and persist them alongside pod events. |
 | 18 | Partial | A's HTTP/log contract is wired. C's published exposure-free lookup and stop gate are wired and tested against their interface. Run the combined A/C/B setup with the live lab environment. |
 | 27 | Partial | B gates conversions and calls an injected publisher. C05 must supply native delivery and reconciliation before B can verify delivery. |
 | 31 | Partial | Replay verdicts and the repair rule are tested. Prepare the replay path with A's image now. A defensible selected setting from C is required for the final losing-versus-selected evidence. |

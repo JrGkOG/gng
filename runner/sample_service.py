@@ -6,9 +6,10 @@ import json
 from time import monotonic
 
 import httpx
-from kubernetes.client import AppsV1Api, CoreV1Api
+from kubernetes.client import AppsV1Api, CoreV1Api, DiscoveryV1Api
 from kubernetes.client.exceptions import ApiException
 
+from runner.endpoints import EndpointObserver
 from runner.evidence import PodObservation
 from runner.kube_rollout import observe_rollout
 from runner.rehearsal import RolloutEvidence
@@ -124,6 +125,8 @@ def bind_sample_target(
     core: CoreV1Api,
     namespace: str,
     deployment: str,
+    service: str,
+    discovery: DiscoveryV1Api,
     run_id: str,
     original_pod_uids: frozenset[str],
     service_url: str,
@@ -140,6 +143,7 @@ def bind_sample_target(
             apps, core, namespace=namespace, deployment=deployment, pod_selector=selector,
             started_at=started_at, observation_timeout_seconds=observation_timeout_seconds,
             capture_logs=capture.capture,
+            endpoints=EndpointObserver(discovery, namespace, service),
         )
 
     async def collect() -> ServiceEvidence:
