@@ -11,7 +11,7 @@ from runner.rollout import RolloutTiming
 from runner.workload import WorkloadPlan
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 CREATE_RUNS = """
 CREATE TABLE runs (
@@ -78,12 +78,15 @@ class EvidenceLedger:
             if version == 0:
                 connection.execute(CREATE_RUNS)
                 connection.execute(CREATE_REQUESTS)
+            if version not in range(SCHEMA_VERSION + 1):
+                raise ValueError(f"unsupported evidence ledger version: {version}")
             if version in (0, 1):
                 connection.execute(CREATE_EVENTS)
                 connection.execute(CREATE_TIMINGS)
+            if version < 3:
+                connection.execute("ALTER TABLE requests ADD COLUMN sent_offset_ms INTEGER")
+                connection.execute("ALTER TABLE requests ADD COLUMN finished_offset_ms INTEGER")
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            elif version != SCHEMA_VERSION:
-                raise ValueError(f"unsupported evidence ledger version: {version}")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=5.0)
@@ -143,7 +146,8 @@ class EvidenceLedger:
             if run is None:
                 raise KeyError(run_id)
             rows = connection.execute(
-                """SELECT request_id, outcome, http_status, error_kind FROM requests
+                """SELECT request_id, outcome, http_status, error_kind,
+                          sent_offset_ms, finished_offset_ms FROM requests
                    WHERE run_id = ? ORDER BY position""",
                 (run_id,),
             ).fetchall()
@@ -153,6 +157,7 @@ class EvidenceLedger:
                     RequestObservation(
                         row["request_id"], RequestOutcome(row["outcome"]),
                         row["http_status"], row["error_kind"],
+                        row["sent_offset_ms"], row["finished_offset_ms"],
                     )
                     for row in rows
                 )
@@ -175,10 +180,12 @@ class EvidenceLedger:
                 return
 
             connection.executemany(
-                """UPDATE requests SET outcome = ?, http_status = ?, error_kind = ?
+                """UPDATE requests SET outcome = ?, http_status = ?, error_kind = ?,
+                       sent_offset_ms = ?, finished_offset_ms = ?
                    WHERE run_id = ? AND request_id = ?""",
                 (
                     (observation.outcome.value, observation.http_status, observation.error_kind,
+                     observation.sent_offset_ms, observation.finished_offset_ms,
                      run_id, observation.request_id)
                     for observation in resolved
                 ),
@@ -207,7 +214,7 @@ class EvidenceLedger:
                 raise KeyError(run_id)
             requests = connection.execute(
                 """SELECT request_id, offered_offset_ms, planned_duration_ms, outcome,
-                          http_status, error_kind FROM requests
+                          http_status, error_kind, sent_offset_ms, finished_offset_ms FROM requests
                    WHERE run_id = ? ORDER BY position""",
                 (run_id,),
             ).fetchall()

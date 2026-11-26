@@ -21,7 +21,7 @@ class EvidenceLedgerTests(unittest.TestCase):
         )
         self.ledger.start_run("run-1", self.plan, ClientSettings(2, 2, 0, 2_000))
         self.completed = RequestObservation(
-            self.plan.requests[0].request_id, RequestOutcome.COMPLETED, 200,
+            self.plan.requests[0].request_id, RequestOutcome.COMPLETED, 200, sent_offset_ms=1, finished_offset_ms=120,
         )
 
     def test_reopened_ledger_keeps_plan_and_terminal_evidence(self):
@@ -30,6 +30,8 @@ class EvidenceLedgerTests(unittest.TestCase):
         self.assertEqual(snapshot["seed"], self.plan.seed)
         self.assertEqual(snapshot["state"], "completed")
         self.assertEqual(snapshot["max_keepalive_connections"], 0)
+        self.assertEqual(snapshot["requests"][0]["sent_offset_ms"], 1)
+        self.assertEqual(snapshot["requests"][0]["finished_offset_ms"], 120)
         self.assertEqual([r["outcome"] for r in snapshot["requests"]], ["completed", "unobserved"])
 
     def test_bad_finalization_rolls_back_and_retry_is_idempotent(self):
@@ -88,6 +90,8 @@ class EvidenceLedgerTests(unittest.TestCase):
         with sqlite3.connect(self.path) as connection:
             connection.execute("DROP TABLE pod_events")
             connection.execute("DROP TABLE rollout_timings")
+            connection.execute("ALTER TABLE requests DROP COLUMN sent_offset_ms")
+            connection.execute("ALTER TABLE requests DROP COLUMN finished_offset_ms")
             connection.execute("PRAGMA user_version = 1")
         snapshot = EvidenceLedger(self.path).read_run("run-1")
         self.assertEqual(snapshot["state"], "running")

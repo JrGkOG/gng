@@ -17,6 +17,8 @@ class RequestObservation:
     outcome: RequestOutcome
     http_status: int | None = None
     error_kind: str | None = None
+    sent_offset_ms: int | None = None
+    finished_offset_ms: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.request_id, str) or not self.request_id:
@@ -27,6 +29,13 @@ class RequestObservation:
             type(self.http_status) is not int or not 100 <= self.http_status <= 599
         ):
             raise ValueError("http_status must be an integer from 100 to 599")
+        if any(type(value) is not int or value < 0 for value in
+               (self.sent_offset_ms, self.finished_offset_ms) if value is not None):
+            raise ValueError("request offsets must be nonnegative integers")
+        if self.finished_offset_ms is not None and (
+            self.sent_offset_ms is None or self.finished_offset_ms < self.sent_offset_ms
+        ):
+            raise ValueError("request completion must follow dispatch")
         if self.outcome is RequestOutcome.COMPLETED and (
             self.error_kind or self.http_status is None or not 200 <= self.http_status < 300
         ):

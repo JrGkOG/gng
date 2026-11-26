@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import errno
 from time import monotonic
 
@@ -85,7 +85,9 @@ async def send_workload(
                     None if 200 <= status < 300 else "server_error" if status >= 500 else "http_error",
                 )
             finished = round((monotonic() - started_at) * 1_000)
-            results[index] = TimedObservation(outcome, sent, finished)
+            results[index] = TimedObservation(
+                replace(outcome, sent_offset_ms=sent, finished_offset_ms=finished), sent, finished,
+            )
 
     async with asyncio.TaskGroup() as group:
         for index, request in enumerate(requests):
