@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -81,7 +82,7 @@ class ConversionPublisher:
         self._sender = sender
         self._max_attempts = max_attempts
         self._backoff = backoff_seconds or (0.0,)
-        self._lock = asyncio.Lock()
+        self._locks: dict[str, asyncio.Lock] = {}
 
     @classmethod
     def from_env(
@@ -95,32 +96,54 @@ class ConversionPublisher:
         return cls(Outbox(outbox_path), EventSender(key, events_api_url=url))
 
     async def __call__(self, identity: Identity, event: str) -> Disposition:
+        event_id = event_id_for(getattr(identity, "identifier", "?"), event)
         try:
-            async with self._lock:
-                return _log(await self._publish(identity, event))
+            # Synchronous and before any await: a lane deadline (B wraps publish in
+            # asyncio.timeout) can cancel the send, but never the durable record.
+            entry, early = self._prepare(identity, event)
+            if early is not None:
+                return _log(early)
+            return _log(await self._send_locked(entry.event_id))
         except Exception:  # the runner must never be broken by delivery problems
-            event_id = event_id_for(getattr(identity, "identifier", "?"), event)
             logger.exception("Conversion publish failed for event_id %s", event_id)
-            return _log(Disposition(event_id, PENDING, 0, "publisher_error"))
+            return _log(self._error_disposition(event_id))
 
     async def retry_pending(self) -> tuple[Disposition, ...]:
-        async with self._lock:
-            pending = [e for e in self._outbox.entries() if e.status == PENDING]
-            return tuple([_log(await self._deliver(entry)) for entry in pending])
+        """Resend every pending conversion; one failing entry never stops the rest."""
+        results = []
+        for entry in [e for e in self._outbox.entries() if e.status == PENDING]:
+            try:
+                results.append(_log(await self._send_locked(entry.event_id)))
+            except Exception:
+                logger.exception("Conversion retry failed for event_id %s", entry.event_id)
+                results.append(_log(self._error_disposition(entry.event_id)))
+        return tuple(results)
 
     def reconcile(self) -> dict[str, Any]:
         return _reconcile_outbox(self._outbox.path)
 
-    async def _publish(self, identity: Identity, event: str) -> Disposition:
+    def _prepare(self, identity: Identity, event: str) -> tuple[OutboxEntry, Disposition | None]:
         existing = self._outbox.get(event_id_for(identity.identifier, event))
         if existing and existing.status == DELIVERED:
-            return _disposition(existing, DUPLICATE_SUPPRESSED)
-        if existing and existing.status == REJECTED:
-            return _disposition(existing)
+            return existing, _disposition(existing, DUPLICATE_SUPPRESSED)
         entry = existing or self._queue(identity, event)
         if entry.status == REJECTED:
-            return _disposition(entry)
-        return await self._deliver(entry)
+            return entry, _disposition(entry)
+        return entry, None
+
+    async def _send_locked(self, event_id: str) -> Disposition:
+        async with self._locks.setdefault(event_id, asyncio.Lock()):
+            current = self._outbox.get(event_id)
+            if current.status == DELIVERED:  # another caller delivered it while we waited
+                return _disposition(current, DUPLICATE_SUPPRESSED)
+            if current.status == REJECTED:
+                return _disposition(current)
+            return await self._deliver(current)
+
+    def _error_disposition(self, event_id: str) -> Disposition:
+        entry = self._outbox.get(event_id)
+        attempts = entry.attempts if entry else 0
+        return Disposition(event_id, PENDING, attempts, "publisher_error")
 
     def _queue(self, identity: Identity, event: str) -> OutboxEntry:
         now_ms = int(datetime.now().timestamp() * 1000)
@@ -146,6 +169,7 @@ class ConversionPublisher:
 
 def _reconcile_outbox(path: Path) -> dict[str, Any]:
     entries = Outbox(path).entries()
+    resolved = str(Path(path).resolve())
     ids = {status: [e.event_id for e in entries if e.status == status] for status in (DELIVERED, PENDING, REJECTED)}
     return {
         "delivered": len(ids[DELIVERED]),
@@ -153,6 +177,7 @@ def _reconcile_outbox(path: Path) -> dict[str, Any]:
         "rejected": len(ids[REJECTED]),
         "pending_ids": ids[PENDING],
         "rejected_ids": ids[REJECTED],
+        "outbox": resolved,
     }
 
 
@@ -165,6 +190,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=["reconcile", "retry"])
     parser.add_argument("--outbox", default=str(DEFAULT_OUTBOX))
     args = parser.parse_args(argv)
+    outbox = Path(args.outbox).resolve()
+    if not outbox.is_file():  # a typo or wrong directory must not read as "0 pending"
+        print(f"outbox not found: {outbox}", file=sys.stderr)
+        return 2
     if args.command == "reconcile":
         report = _reconcile_outbox(Path(args.outbox))
         print(json.dumps(report, indent=2))

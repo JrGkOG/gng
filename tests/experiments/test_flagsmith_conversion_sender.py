@@ -106,3 +106,15 @@ def test_connection_error_is_transient(entry):
 def test_detail_never_contains_key(fake, entry):
     fake.events_responses.append((401, {"detail": TEST_KEY}))  # even if the server echoes it
     assert TEST_KEY not in (sender(fake).send(entry).detail or "")
+
+
+@pytest.mark.parametrize("body", [
+    {"accepted": 1, "rejected": {"x": 1}},     # rejected not a list
+    {"accepted": 1, "rejected": "nope"},
+    {"accepted": 1, "rejected": [None]},
+])
+def test_unexpected_2xx_shapes_are_unconfirmed_and_never_raise(fake, entry, body):
+    # Review I1: send() promises never to raise; odd 2xx shapes can't confirm delivery.
+    fake.events_responses.append((202, body))
+    result = sender(fake).send(entry)
+    assert (result.outcome, result.detail) == ("transient", "unconfirmed_response")

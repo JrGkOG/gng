@@ -49,10 +49,14 @@ def build_payload(entry: OutboxEntry) -> dict[str, Any]:
 def _classify_accepted(body: Any) -> SendResult:
     if not isinstance(body, dict) or not isinstance(body.get("accepted"), int):
         return SendResult(TRANSIENT, "unconfirmed_response")
-    rejected = body.get("rejected") or []
+    rejected = body.get("rejected", [])
+    if not isinstance(rejected, list):
+        return SendResult(TRANSIENT, "unconfirmed_response")
     if rejected:
-        reason = rejected[0].get("reason") if isinstance(rejected[0], dict) else rejected[0]
-        return SendResult(REJECTED, f"rejected_by_api:{str(reason)[:200]}")
+        first = rejected[0]
+        if not isinstance(first, dict):  # can't tell what was refused
+            return SendResult(TRANSIENT, "unconfirmed_response")
+        return SendResult(REJECTED, f"rejected_by_api:{str(first.get('reason'))[:200]}")
     if body["accepted"] >= 1:
         return SendResult(DELIVERED, None)
     return SendResult(TRANSIENT, "unconfirmed_response")
@@ -97,7 +101,11 @@ class EventSender:
             )
         except requests.RequestException as error:
             return SendResult(TRANSIENT, type(error).__name__)
-        result = _classify(response)
+        try:
+            result = _classify(response)
+        except Exception as error:  # last resort: send() never raises
+            logger.warning("Unexpected events API response for %s: %s", entry.event_id, type(error).__name__)
+            return SendResult(TRANSIENT, "unconfirmed_response")
         if result.detail and self._key in result.detail:
             return SendResult(result.outcome, result.detail.replace(self._key, "<redacted>"))
         return result

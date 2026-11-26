@@ -206,9 +206,64 @@ def test_cli_output_never_contains_key(fake, tmp_path, capsys, monkeypatch):
     assert TEST_KEY not in captured.out + captured.err
 
 
-def test_cli_reconcile_works_without_key(tmp_path, capsys, monkeypatch):
+def test_cli_reconcile_works_without_key(fake, tmp_path, capsys, monkeypatch):
     from flagsmith_integration.conversions import main
 
+    path = tmp_path / "outbox.jsonl"
+    run(publisher(fake, path)(identity(), EVENT))
     monkeypatch.delenv("FLAGSMITH_ENVIRONMENT_KEY", raising=False)
-    assert main(["reconcile", "--outbox", str(tmp_path / "empty.jsonl")]) == 0
-    assert json.loads(capsys.readouterr().out)["pending"] == 0
+    assert main(["reconcile", "--outbox", str(path)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["delivered"], report["pending"]) == (1, 0)
+    assert report["outbox"] == str(path.resolve())
+
+
+def test_cli_reconcile_fails_loudly_on_missing_outbox(tmp_path, capsys):
+    # Review I2: a typo or wrong working directory must not read as "0 pending".
+    from flagsmith_integration.conversions import main
+
+    missing = tmp_path / "typo.jsonl"
+    assert main(["reconcile", "--outbox", str(missing)]) == 2
+    assert str(missing.resolve()) in capsys.readouterr().err
+
+
+def test_lane_deadline_never_loses_a_queued_conversion(fake, tmp_path):
+    # Review C1: B wraps publish in asyncio.timeout per lane; a lane cancelled while another
+    # identity is sending must still leave a durable pending record for retry.
+    path = tmp_path / "outbox.jsonl"
+    fake.events_delay_seconds = 0.5
+    pub = publisher(fake, path)
+
+    async def lane(name: str):
+        try:
+            async with asyncio.timeout(0.3):
+                return await pub(identity(name), EVENT)
+        except TimeoutError:
+            return None
+
+    async def both():
+        return await asyncio.gather(lane("sim-a"), lane("sim-b"))
+
+    run(both())
+    entries = {e.identifier: e.status for e in Outbox(path).entries()}
+    assert entries == {"sim-a": "pending", "sim-b": "pending"}
+
+
+def test_retry_pending_continues_past_a_failing_entry(fake, tmp_path, monkeypatch):
+    # Review I1: one entry whose send raises must not stop the rest from being retried.
+    path = tmp_path / "outbox.jsonl"
+    fake.events_responses.extend([(503, {})] * 6)
+    pub = publisher(fake, path)
+    first = run(pub(identity("sim-a"), EVENT))
+    run(pub(identity("sim-b"), EVENT))
+    real_send = pub._sender.send
+
+    def flaky(entry):
+        if entry.event_id == first.event_id:
+            raise RuntimeError("boom")
+        return real_send(entry)
+
+    monkeypatch.setattr(pub._sender, "send", flaky)
+    results = {d.event_id: d.status for d in run(pub.retry_pending())}
+    assert results[first.event_id] == "pending"
+    assert sorted(results.values()) == ["delivered", "pending"]
