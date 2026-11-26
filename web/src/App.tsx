@@ -74,7 +74,7 @@ export default function App() {
         <h2>Results</h2>
         {!results ? <p>Loading…</p> : !results.ok ? <p>No results available yet ({results.error}). Nothing is shown until real data exists.</p> : (
           <>
-            <p><span className="tag">{results.data.source.toUpperCase()}</span>{results.data.synthetic && <span className="tag">SYNTHETIC</span>}</p>
+            <p><span className="tag">{results.data.source.toUpperCase()}</span>{results.data.synthetic && results.data.source !== "synthetic" && <span className="tag">SYNTHETIC</span>}</p>
             {results.data.profiles.map((p) => (
               <div key={p.profile} className="profile">
                 <h3>{p.profile}: {p.decision.toUpperCase()}{p.winner_mode ? ` → ${p.winner_mode}` : ""}</h3>
