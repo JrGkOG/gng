@@ -59,6 +59,13 @@ async def run_lanes(
             except RehearsalsDisabled:
                 outcomes[position] = LaneResult(namespace, canceled=True)
                 return
+            except ExceptionGroup as errors:
+                if errors.subgroup(lambda error: not isinstance(
+                    error, (BaseExceptionGroup, RehearsalsDisabled),
+                )) is None:
+                    outcomes[position] = LaneResult(namespace, canceled=True)
+                    return
+                outcomes[position] = LaneResult(namespace, error="rehearsal_failed")
             except TimeoutError:
                 outcomes[position] = LaneResult(namespace, error="deadline_exceeded")
             except Exception as error:

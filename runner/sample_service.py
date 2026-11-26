@@ -95,6 +95,9 @@ class PodLogCapture:
             except ApiException as error:
                 if error.status == 404:
                     return ""
+                # Pods can be listed before the container log endpoint is ready.
+                if error.status == 400 and "is waiting to start:" in (error.body or ""):
+                    return ""
                 raise
 
         snapshots = await asyncio.gather(*(read(name) for name in names))

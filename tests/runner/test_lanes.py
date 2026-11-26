@@ -55,3 +55,19 @@ class LaneTests(unittest.IsolatedAsyncioTestCase):
                                    deadline_seconds=0.02, lane_count=1)
         self.assertEqual(outcomes[0].error, "deadline_exceeded")
         self.assertEqual(outcomes[1].result, 1)
+
+    async def test_stop_inside_rollout_task_group_is_a_cancellation(self):
+        enabled_now = True
+
+        async def enabled():
+            return enabled_now
+
+        async def execute(_job, _namespace, checkpoint):
+            nonlocal enabled_now
+            enabled_now = False
+            async with asyncio.TaskGroup() as group:
+                group.create_task(checkpoint())
+
+        results = await run_lanes([0, 1], execute=execute, enabled=enabled,
+                                  deadline_seconds=1, lane_count=1)
+        self.assertTrue(all(row.canceled and row.error is None for row in results))
