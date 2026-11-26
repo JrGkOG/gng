@@ -45,11 +45,15 @@ if [[ "$INJECT_SECRETS" == "1" && -f "$ENV_FILE" ]]; then
   # The key only ever travels through pipes, shell variables and a private temp file, never as
   # a command-line argument (arguments are visible to every local user via `ps`).
   FLAGSMITH_KEY="$(
-    grep -E '^[[:space:]]*FLAGSMITH_ENVIRONMENT_KEY=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true
+    grep -E '^[[:space:]]*(export[[:space:]]+)?FLAGSMITH_ENVIRONMENT_KEY=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d "\"'\r" || true
   )"
   FLAGSMITH_KEY="${FLAGSMITH_KEY#"${FLAGSMITH_KEY%%[![:space:]]*}"}" # trim leading whitespace (bash builtin)
   FLAGSMITH_KEY="${FLAGSMITH_KEY%"${FLAGSMITH_KEY##*[![:space:]]}"}" # trim trailing whitespace (bash builtin)
   if [[ -n "$FLAGSMITH_KEY" ]]; then
+    if [[ "$FLAGSMITH_KEY" != ser.* ]]; then
+      echo "error: FLAGSMITH_ENVIRONMENT_KEY in $ENV_FILE must be a server-side key starting with 'ser.' (key redacted)." >&2
+      exit 1
+    fi
     KEY_FILE="$(mktemp)"
     trap 'rm -f "$KEY_FILE"' EXIT
     chmod 600 "$KEY_FILE"

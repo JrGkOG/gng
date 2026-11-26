@@ -109,6 +109,11 @@ def sync_runtime_secret(
             f"{FLAGSMITH_SECRET_KEY} is required for run_context={normalized_ctx!r} "
             "but was not found in environment or local .env file."
         )
+    if not key_value.startswith("ser."):
+        raise ValueError(
+            f"{FLAGSMITH_SECRET_KEY} must be a Flagsmith server-side environment key starting with 'ser.' "
+            "(never use a client-side key or management API key)."
+        )
 
     from kubernetes import client
     from kubernetes.client.rest import ApiException

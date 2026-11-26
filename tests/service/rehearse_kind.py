@@ -10,9 +10,15 @@ One rehearsal:
 4. time the rollout (patch ack -> old pod gone AND new pod Ready) and reconcile every client
    outcome with the server evidence.
 
-Modes: `none` (demo baseline), `prestop_sleep`, `sleep_then_drain`, `drain_then_exit` (forced
-via FORCE_MODE in `replay` context: lifecycle evidence, not flag evaluation), and `sdk` (C's
-adapter in offline mode from a Flagsmith environment document; needs an image built with PR #6).
+Modes:
+- `none` (demo baseline), `prestop_sleep`, `sleep_then_drain`, `drain_then_exit` (forced via
+  FORCE_MODE in `replay`/`demo` context: lifecycle evidence, not flag evaluation);
+- `sdk` (C's adapter in offline mode from a Flagsmith environment document);
+- `live` (single live rollout against Flagsmith using `FLAGSMITH_ENVIRONMENT_KEY` injected as a
+  Kubernetes Secret from local git-ignored `.env`, never printed or stored in artifacts);
+- `live-flip` (Gate 1 A03/A12 proof: deploys a pod against live Flagsmith, triggers Rollout 1,
+  waits for a flag change + 10 s local cache refresh while the replacement pod keeps running,
+  then triggers Rollout 2 without redeploying to prove the running pod picks up the flipped flag).
 
 Keep-alive modes (Gate 1b / A06):
 - `non-pooled` (default): `aiohttp.TCPConnector(force_close=True, limit=0)` — one TCP connection per request.
@@ -31,8 +37,10 @@ Examples:
     .venv/bin/python tests/service/rehearse_kind.py --mode sleep_then_drain --keepalive compare --namespace lane-1
     .venv/bin/python tests/service/rehearse_kind.py --mode drain_then_exit --keepalive compare --namespace lane-2
     .venv/bin/python tests/service/rehearse_kind.py --mode sdk --namespace lane-2 \
-        --image dr-doom-sample:gate1-pr6 --identity lab-short-0001 \
+        --image dr-doom-sample:local --identity lab-short-0001 \
         --sdk-offline flagsmith_integration/fixtures/environment.lab-short.synthetic.json
+    .venv/bin/python tests/service/rehearse_kind.py --mode live --namespace lane-1 --identity sim-short_api-live-001
+    .venv/bin/python tests/service/rehearse_kind.py --mode live-flip --namespace demo --identity sim-short_api-flip-001
 
 Output: one JSON result per run (default `artifacts/gate1-kind-<mode>-<namespace>.json`, git-ignored).
 """
@@ -187,7 +195,9 @@ def reconcile_rehearsal_result(
         "server_old_pod": {
             "applied_mode": applied.get("applied_mode"),
             "variant": applied.get("variant"),
+            "experiment_id": applied.get("experiment_id"),
             "evaluation_source": applied.get("evaluation_source"),
+            "cache_revision": applied.get("cache_revision"),
             "exposure_status": applied.get("exposure_status"),
             "fallback_reason": applied.get("fallback_reason"),
             "lifecycle_order": order,
@@ -197,6 +207,8 @@ def reconcile_rehearsal_result(
             "drain_actual_ms": ev.get("drain_completed", {}).get("actual_drain_ms"),
             "drain_timed_out": ev.get("drain_completed", {}).get("timed_out"),
             "aborted_request_ids": old_aborted,
+            "policy_flush_duration_ms": ev.get("process_exiting", {}).get("policy_flush_duration_ms"),
+            "policy_flush_error": ev.get("process_exiting", {}).get("policy_flush_error"),
             "exit_seen": "process_exiting" in ev,
         },
         "reconciliation": {
@@ -206,7 +218,7 @@ def reconcile_rehearsal_result(
         },
         "client_rows": measured_rows,
     }
-    if mode == "sdk" and raw_lines is not None:
+    if mode in ("sdk", "live", "live-flip") and raw_lines is not None:
         result["policy_decision_line_seen"] = any(l.startswith("policy_decision ") for l in raw_lines)
     return result
 
@@ -250,13 +262,28 @@ def build_keepalive_comparison(
         or pooled["server_old_pod"]["connection_close_sent_count"] > 0
     )
     pooled_idle_recorded = isinstance(pooled["server_old_pod"].get("idle_connections_closed"), int)
+    long_drained = _all_long_ok(non_pooled) and _all_long_ok(pooled)
+    zero_client_failures = (
+        non_pooled["client"]["failed"] == 0 and pooled["client"]["failed"] == 0
+    )
+    # For `sleep_then_drain`, zero client drops across BOTH non-pooled and pooled clients is
+    # required (catches keep-alive FIN/ServerDisconnectedError races before SIGTERM).
+    # For `drain_then_exit`, short requests arriving during kube-proxy's ~1s propagation window
+    # may be refused, so long_drained + Connection: close + clean reconciliation are checked while
+    # still surfacing `zero_client_failures` explicitly.
+    require_zero_failures = mode == "sleep_then_drain"
 
     verified = (
         _clean_reconciliation(non_pooled)
         and _clean_reconciliation(pooled)
         and (
             (not draining)
-            or (_all_long_ok(non_pooled) and _all_long_ok(pooled) and pooled_conn_close_seen and pooled_idle_recorded)
+            or (
+                long_drained
+                and pooled_conn_close_seen
+                and pooled_idle_recorded
+                and (not require_zero_failures or zero_client_failures)
+            )
         )
     )
 
@@ -266,6 +293,8 @@ def build_keepalive_comparison(
         "mode": mode,
         "namespace": pooled.get("namespace"),
         "keepalive_contract_verified": verified,
+        "long_requests_drained": long_drained,
+        "zero_client_failures": zero_client_failures,
         "comparison": {
             "non_pooled": _summarize(non_pooled),
             "pooled": _summarize(pooled),
@@ -277,52 +306,103 @@ def build_keepalive_comparison(
     }
 
 
-def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> dict[str, Any]:
-    """Execute one rehearsal and return the reconciled result."""
-    kube = KubernetesDeploymentAdapter(env_file=None)
+def build_live_flip_report(
+    rollout_1: dict[str, Any],
+    rollout_2: dict[str, Any],
+) -> dict[str, Any]:
+    """Build Gate 1 (A03/A12) live Flagsmith flag-flip proof summary from two sequential rollouts."""
+    r1_srv = rollout_1["server_old_pod"]
+    r2_srv = rollout_2["server_old_pod"]
+    mode_changed = (
+        r1_srv.get("applied_mode") is not None
+        and r2_srv.get("applied_mode") is not None
+        and r1_srv.get("applied_mode") != r2_srv.get("applied_mode")
+    )
+    revision_changed = (
+        r1_srv.get("cache_revision") is not None
+        and r2_srv.get("cache_revision") is not None
+        and r1_srv.get("cache_revision") != r2_srv.get("cache_revision")
+    )
+    both_live_local = (
+        r1_srv.get("evaluation_source") == "local"
+        and r2_srv.get("evaluation_source") == "local"
+        and r1_srv.get("fallback_reason") is None
+        and r2_srv.get("fallback_reason") is None
+    )
+    return {
+        "schema_version": 1,
+        "gate": "Gate 1 (A03, A12)",
+        "scenario": "live_flagsmith_flag_flip_next_rollout",
+        "namespace": rollout_1.get("namespace"),
+        "zero_redeploy": True,
+        "both_evaluated_from_live_local_cache": both_live_local,
+        "mode_changed": mode_changed,
+        "revision_changed": revision_changed,
+        "flag_flip_verified": both_live_local and (mode_changed or revision_changed),
+        "rollout_1": {
+            "old_pod_uid": rollout_1.get("old_pod_uid"),
+            "applied_mode": r1_srv.get("applied_mode"),
+            "variant": r1_srv.get("variant"),
+            "cache_revision": r1_srv.get("cache_revision"),
+            "evaluation_source": r1_srv.get("evaluation_source"),
+            "exposure_status": r1_srv.get("exposure_status"),
+            "fallback_reason": r1_srv.get("fallback_reason"),
+            "client_completed": rollout_1["client"]["completed"],
+            "client_failed": rollout_1["client"]["failed"],
+            "durations_s": rollout_1["durations_s"],
+        },
+        "rollout_2": {
+            "old_pod_uid": rollout_2.get("old_pod_uid"),
+            "applied_mode": r2_srv.get("applied_mode"),
+            "variant": r2_srv.get("variant"),
+            "cache_revision": r2_srv.get("cache_revision"),
+            "evaluation_source": r2_srv.get("evaluation_source"),
+            "exposure_status": r2_srv.get("exposure_status"),
+            "fallback_reason": r2_srv.get("fallback_reason"),
+            "client_completed": rollout_2["client"]["completed"],
+            "client_failed": rollout_2["client"]["failed"],
+            "durations_s": rollout_2["durations_s"],
+        },
+        "runs": {
+            "rollout_1": rollout_1,
+            "rollout_2": rollout_2,
+        },
+    }
+
+
+def _execute_rollout_phase(
+    *,
+    kube: KubernetesDeploymentAdapter,
+    ns: str,
+    run_id: str,
+    deployment_name: str,
+    service_target: str,
+    image: str,
+    mode: str,
+    keepalive_mode: str,
+    old_uid: str,
+    phase_tag: str,
+    deploy_to_ready_s: float,
+) -> tuple[dict[str, Any], str | None]:
+    """Run one client traffic + rollout + old-pod live log follow phase on an already-deployed Deployment."""
     core = kube.core_v1
-    ns, mode = args.namespace, args.mode
-    keepalive_mode = keepalive_override or args.keepalive
-    ka_tag = "ka" if keepalive_mode == "pooled" else "np"
-    run_id = f"g1-{mode.replace('_', '-')}-{ka_tag}"[:30].rstrip("-")
-    t_start = time.monotonic()
+    t_phase_start = time.monotonic()
     wall_start = time.time()
-
-    # B's runner creates and deletes lane namespaces itself and fails if one already exists,
-    # so delete any namespace this rehearsal creates.
-    try:
-        core.read_namespace(ns)
-        created_namespace = False
-    except client.ApiException as exc:
-        if exc.status != 404:
-            raise
-        created_namespace = True
-
-    if mode == "sdk":
-        req = DeploymentRequest(run_id=run_id, namespace=ns, identity=args.identity,
-                                traits={"workload_profile": "short_api", "traffic": "simulated"},
-                                pinned_image=args.image, run_context="offline", inject_flagsmith_secret=False)
-        target = kube.deploy(req, offline_fixture_path=args.sdk_offline, ready_timeout_seconds=120)
-    else:
-        ctx = "demo" if mode == "none" else "replay"
-        req = DeploymentRequest(run_id=run_id, namespace=ns, identity=args.identity,
-                                traits={"workload_profile": "long_requests", "traffic": "simulated"},
-                                pinned_image=args.image, run_context=ctx, force_mode=mode,
-                                inject_flagsmith_secret=False)
-        target = kube.deploy(req, ready_timeout_seconds=120)
-    t_ready = time.monotonic()
-
-    old_uid = target.pod_uids[0]
     old_name = kube.pod_names_by_uid(ns, run_id)[old_uid]
 
-    # Follow the old pod live. For the SDK run also keep raw lines to see C's policy_decision line.
     evidence: list[dict[str, Any]] = []
     raw_lines: list[str] = []
+    capture_raw = mode in ("sdk", "live", "live-flip")
 
     def follow() -> None:
-        if mode == "sdk":
-            for line in watch.Watch().stream(core.read_namespaced_pod_log, name=old_name, namespace=ns,
-                                             container="sample-service", follow=True):
+        if capture_raw:
+            for line in watch.Watch().stream(
+                core.read_namespaced_pod_log,
+                name=old_name,
+                namespace=ns,
+                container="sample-service",
+                follow=True,
+            ):
                 raw_lines.append(line)
                 rec = _parse_evidence_line(line)
                 if rec:
@@ -334,14 +414,25 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
     follower = threading.Thread(target=follow, daemon=True)
     follower.start()
 
-    client_name = f"client-{run_id}"
-    core.create_namespaced_pod(ns, client.V1Pod(
-        metadata=client.V1ObjectMeta(name=client_name, labels={"app.kubernetes.io/part-of": "dr-doom"}),
-        spec=client.V1PodSpec(restart_policy="Never", containers=[client.V1Container(
-            name="client", image=args.image, image_pull_policy="Never",
-            command=["python", "-c", CLIENT, target.service_target, json.dumps(SCHEDULE), keepalive_mode])])))
+    client_name = f"client-{run_id}-{phase_tag}"[:63].rstrip("-")
+    core.create_namespaced_pod(
+        ns,
+        client.V1Pod(
+            metadata=client.V1ObjectMeta(name=client_name, labels={"app.kubernetes.io/part-of": "dr-doom"}),
+            spec=client.V1PodSpec(
+                restart_policy="Never",
+                containers=[
+                    client.V1Container(
+                        name="client",
+                        image=image,
+                        image_pull_policy="Never",
+                        command=["python", "-c", CLIENT, service_target, json.dumps(SCHEDULE), keepalive_mode],
+                    )
+                ],
+            ),
+        ),
+    )
 
-    # Wait for the client to start, then trigger the rollout ROLLOUT_AT_S later.
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         try:
@@ -351,17 +442,23 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
             pass
         time.sleep(0.2)
     time.sleep(ROLLOUT_AT_S)
-    patch = kube.trigger_rollout(ns, target.deployment_name, run_id=run_id)
+    patch = kube.trigger_rollout(ns, deployment_name, run_id=run_id)
 
-    # Rollout clock: patch ack -> old UID gone AND a new pod Ready.
     new_ready_at = old_gone_at = None
+    new_pod_uid: str | None = None
     while time.monotonic() - patch.patch_ack_monotonic < 90:
         pods = core.list_namespaced_pod(ns, label_selector=f"dr-doom.io/run-id={run_id}").items
         uids = {p.metadata.uid for p in pods}
-        ready_new = [p for p in pods if p.metadata.uid != old_uid and p.metadata.deletion_timestamp is None
-                     and any(c.type == "Ready" and c.status == "True" for c in (p.status.conditions or []))]
+        ready_new = [
+            p
+            for p in pods
+            if p.metadata.uid != old_uid
+            and p.metadata.deletion_timestamp is None
+            and any(c.type == "Ready" and c.status == "True" for c in (p.status.conditions or []))
+        ]
         if ready_new and new_ready_at is None:
             new_ready_at = time.monotonic()
+            new_pod_uid = ready_new[0].metadata.uid
         if old_uid not in uids and old_gone_at is None:
             old_gone_at = time.monotonic()
         if new_ready_at and old_gone_at:
@@ -369,7 +466,6 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
         time.sleep(0.25)
     rollout_done = time.monotonic()
 
-    # Wait for the client to finish.
     client_rows: list[dict[str, Any]] = []
     while time.monotonic() - rollout_done < 60:
         log = core.read_namespaced_pod_log(client_name, ns)
@@ -380,12 +476,18 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
     follower.join(timeout=5)
     t_end = time.monotonic()
 
+    try:
+        core.delete_namespaced_pod(client_name, ns)
+    except client.ApiException:
+        pass
+
     durations_s = {
-        "deploy_to_ready": round(t_ready - t_start, 2),
+        "deploy_to_ready": round(deploy_to_ready_s, 2),
         "patch_to_new_ready": round(new_ready_at - patch.patch_ack_monotonic, 2) if new_ready_at else None,
         "patch_to_old_gone_and_new_ready": round(max(new_ready_at or 0, old_gone_at or 0) - patch.patch_ack_monotonic, 2)
-        if (new_ready_at and old_gone_at) else None,
-        "whole_rehearsal": round(t_end - t_start, 2),
+        if (new_ready_at and old_gone_at)
+        else None,
+        "whole_rehearsal": round(t_end - t_phase_start + deploy_to_ready_s, 2),
     }
 
     result = reconcile_rehearsal_result(
@@ -393,59 +495,190 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
         keepalive_mode=keepalive_mode,
         namespace=ns,
         run_id=run_id,
-        image=args.image,
+        image=image,
         old_pod_uid=old_uid,
         wall_start=wall_start,
         durations_s=durations_s,
         client_rows=client_rows,
         evidence=evidence,
-        raw_lines=raw_lines if mode == "sdk" else None,
+        raw_lines=raw_lines if capture_raw else None,
     )
+    return result, new_pod_uid
 
-    # Cleanup this rehearsal's resources; delete the namespace too if this run created it.
+
+def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> dict[str, Any]:
+    """Execute one rehearsal (or two sequential rollouts for --mode live-flip) and return reconciled evidence."""
+    is_live = args.mode in ("live", "live-flip")
+    env_file = getattr(args, "env_file", ".env") if is_live else None
+    kube = KubernetesDeploymentAdapter(env_file=env_file)
+    core = kube.core_v1
+    ns, mode = args.namespace, args.mode
+    keepalive_mode = keepalive_override or args.keepalive
+    ka_tag = "ka" if keepalive_mode == "pooled" else "np"
+    run_id = f"g1-{mode.replace('_', '-')}-{ka_tag}"[:30].rstrip("-")
+    t_start = time.monotonic()
+
+    # B's runner creates and deletes lane namespaces itself and fails if one already exists,
+    # so delete any namespace this rehearsal creates.
     try:
-        core.delete_namespaced_pod(client_name, ns)
-    except client.ApiException:
-        pass
-    kube.cleanup_run(ns, run_id)
-    if created_namespace:
-        kube.delete_namespace(ns)
-        gone_by = time.monotonic() + 90
-        while time.monotonic() < gone_by:
-            try:
-                core.read_namespace(ns)
-            except client.ApiException as exc:
-                if exc.status == 404:
-                    break
-                raise
-            time.sleep(1)
+        core.read_namespace(ns)
+        created_namespace = False
+    except client.ApiException as exc:
+        if exc.status != 404:
+            raise
+        created_namespace = True
+
+    try:
+        if mode == "sdk":
+            req = DeploymentRequest(
+                run_id=run_id,
+                namespace=ns,
+                identity=args.identity,
+                traits={"workload_profile": "short_api", "traffic": "simulated"},
+                pinned_image=args.image,
+                run_context="offline",
+                inject_flagsmith_secret=False,
+            )
+            target = kube.deploy(req, offline_fixture_path=args.sdk_offline, ready_timeout_seconds=120)
+        elif is_live:
+            run_ctx = getattr(args, "run_context", "lab")
+            req = DeploymentRequest(
+                run_id=run_id,
+                namespace=ns,
+                identity=args.identity,
+                traits={"workload_profile": "long_requests", "traffic": "simulated"},
+                pinned_image=args.image,
+                run_context=run_ctx,
+                inject_flagsmith_secret=True,
+            )
+            target = kube.deploy(req, ready_timeout_seconds=120)
+        else:
+            ctx = "demo" if mode == "none" else "replay"
+            req = DeploymentRequest(
+                run_id=run_id,
+                namespace=ns,
+                identity=args.identity,
+                traits={"workload_profile": "long_requests", "traffic": "simulated"},
+                pinned_image=args.image,
+                run_context=ctx,
+                force_mode=mode,
+                inject_flagsmith_secret=False,
+            )
+            target = kube.deploy(req, ready_timeout_seconds=120)
+        deploy_to_ready_s = time.monotonic() - t_start
+
+        first_result, replacement_uid = _execute_rollout_phase(
+            kube=kube,
+            ns=ns,
+            run_id=run_id,
+            deployment_name=target.deployment_name,
+            service_target=target.service_target,
+            image=args.image,
+            mode=mode,
+            keepalive_mode=keepalive_mode,
+            old_uid=target.pod_uids[0],
+            phase_tag="r1",
+            deploy_to_ready_s=deploy_to_ready_s,
+        )
+
+        if mode != "live-flip":
+            result = first_result
+        else:
+            if not replacement_uid:
+                raise RuntimeError("Rollout 1 did not produce a Ready replacement pod for live-flip Rollout 2")
+            wait_s = float(getattr(args, "flip_wait_seconds", 15.0))
+            if getattr(args, "prompt_before_flip", False):
+                input(
+                    f"\n[live-flip] Rollout 1 applied_mode={first_result['server_old_pod']['applied_mode']!r} "
+                    f"(rev={first_result['server_old_pod']['cache_revision']}).\n"
+                    f"Now flip the Flagsmith flag for the running pod ({replacement_uid}), wait >=10s for refresh, "
+                    "and press Enter to trigger Rollout 2 without redeploying... "
+                )
+            elif wait_s > 0:
+                print(
+                    f"[live-flip] Rollout 1 complete (applied_mode={first_result['server_old_pod']['applied_mode']!r}). "
+                    f"Waiting {wait_s:.0f}s for Flagsmith flag flip + local cache refresh on running pod {replacement_uid}...",
+                    flush=True,
+                )
+                time.sleep(wait_s)
+
+            second_result, _ = _execute_rollout_phase(
+                kube=kube,
+                ns=ns,
+                run_id=run_id,
+                deployment_name=target.deployment_name,
+                service_target=target.service_target,
+                image=args.image,
+                mode=mode,
+                keepalive_mode=keepalive_mode,
+                old_uid=replacement_uid,
+                phase_tag="r2",
+                deploy_to_ready_s=0.0,
+            )
+            result = build_live_flip_report(first_result, second_result)
+    finally:
+        kube.cleanup_run(ns, run_id)
+        if created_namespace:
+            kube.delete_namespace(ns)
+            gone_by = time.monotonic() + 90
+            while time.monotonic() < gone_by:
+                try:
+                    core.read_namespace(ns)
+                except client.ApiException as exc:
+                    if exc.status == 404:
+                        break
+                    raise
+                time.sleep(1)
+
     result["namespace_created_and_deleted"] = created_namespace
     return result
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Gate 1 & Gate 1b service-half rehearsal on local kind (A06, A12).")
-    ap.add_argument("--mode", required=True,
-                    choices=["none", "prestop_sleep", "sleep_then_drain", "drain_then_exit", "sdk"])
+    ap = argparse.ArgumentParser(description="Gate 1 & Gate 1b service-half rehearsal on local kind (A03, A06, A12).")
+    ap.add_argument(
+        "--mode",
+        required=True,
+        choices=["none", "prestop_sleep", "sleep_then_drain", "drain_then_exit", "sdk", "live", "live-flip"],
+    )
     ap.add_argument("--keepalive", default="non-pooled", choices=["non-pooled", "pooled", "compare"],
                     help="HTTP/1.1 client connection policy (use 'compare' for Gate 1b pooled vs non-pooled proof)")
     ap.add_argument("--namespace", default="lane-1")
     ap.add_argument("--image", default="dr-doom-sample:local")
     ap.add_argument("--identity", default="svc-long_requests")
     ap.add_argument("--sdk-offline", help="Flagsmith environment document for --mode sdk")
+    ap.add_argument("--env-file", default=".env", help="Local git-ignored .env file for --mode live / live-flip")
+    ap.add_argument("--run-context", default="lab", choices=["lab", "demo"], help="Run context for live modes")
+    ap.add_argument("--flip-wait-seconds", type=float, default=15.0,
+                    help="Seconds to wait between Rollout 1 and Rollout 2 in --mode live-flip (10s SDK refresh + margin)")
+    ap.add_argument("--prompt-before-flip", action="store_true",
+                    help="Pause for Enter between Rollout 1 and Rollout 2 in --mode live-flip")
     ap.add_argument("--out", help="Result JSON path")
     args = ap.parse_args()
     if args.mode == "sdk" and not args.sdk_offline:
         ap.error("--mode sdk needs --sdk-offline <environment document>")
 
     if args.keepalive == "compare":
+        if args.mode == "live-flip":
+            ap.error("--keepalive compare cannot be combined with --mode live-flip")
         out = Path(args.out or ROOT_DIR / "artifacts" / f"gate1b-keepalive-compare-{args.mode}-{args.namespace}.json")
         non_pooled = run(args, keepalive_override="non-pooled")
         pooled = run(args, keepalive_override="pooled")
         report = build_keepalive_comparison(non_pooled, pooled)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps({k: report[k] for k in ("gate", "mode", "namespace", "keepalive_contract_verified", "comparison")}, indent=2))
+        print(json.dumps({
+            k: report[k]
+            for k in (
+                "gate",
+                "mode",
+                "namespace",
+                "keepalive_contract_verified",
+                "long_requests_drained",
+                "zero_client_failures",
+                "comparison",
+            )
+        }, indent=2))
         print(f"full result: {out}")
         return
 
@@ -454,6 +687,26 @@ def main() -> None:
     result = run(args)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if args.mode == "live-flip":
+        summary = {
+            k: result[k]
+            for k in (
+                "gate",
+                "scenario",
+                "namespace",
+                "zero_redeploy",
+                "both_evaluated_from_live_local_cache",
+                "mode_changed",
+                "revision_changed",
+                "flag_flip_verified",
+                "rollout_1",
+                "rollout_2",
+            )
+        }
+        print(json.dumps(summary, indent=2))
+        print(f"full result: {out}")
+        return
+
     summary = {k: result[k] for k in ("mode", "keepalive_mode", "namespace", "durations_s", "reconciliation")}
     summary["client"] = {
         k: result["client"][k]
@@ -461,7 +714,19 @@ def main() -> None:
     }
     summary["server_old_pod"] = {
         k: result["server_old_pod"][k]
-        for k in ("applied_mode", "variant", "evaluation_source", "idle_connections_closed", "connection_close_sent_count", "aborted_request_ids", "lifecycle_order")
+        for k in (
+            "applied_mode",
+            "variant",
+            "experiment_id",
+            "evaluation_source",
+            "cache_revision",
+            "exposure_status",
+            "fallback_reason",
+            "idle_connections_closed",
+            "connection_close_sent_count",
+            "aborted_request_ids",
+            "lifecycle_order",
+        )
     }
     print(json.dumps(summary, indent=2))
     print(f"full result: {out}")

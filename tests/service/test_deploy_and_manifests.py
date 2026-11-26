@@ -114,6 +114,13 @@ def test_runtime_secret_sync_offline_and_dotenv(tmp_path: Path) -> None:
     assert ns == "lane-1"
     assert secret_obj.string_data[FLAGSMITH_SECRET_KEY] == "ser.synthetic_test_only_never_real"
 
+    # Client-side or management keys (not starting with 'ser.') are rejected without leaking the key.
+    bad_dotenv = tmp_path / "bad.env"
+    bad_dotenv.write_text("FLAGSMITH_ENVIRONMENT_KEY=client_side_not_server_secret_xyz\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="starting with 'ser.'") as exc_info:
+        sync_runtime_secret(fake_api, "lane-1", run_context="lab", env_file=bad_dotenv, environ={})
+    assert "client_side_not_server_secret_xyz" not in str(exc_info.value)
+
 
 def test_synthetic_deployment_adapter_lanes_and_rollout() -> None:
     """A11 & B06: Lane-1..4 setup and rollout trigger returning old_pod_uids + patch_ack timestamp."""

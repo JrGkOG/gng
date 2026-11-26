@@ -37,7 +37,7 @@ fi
 for ns in "${NAMESPACES[@]}"; do
   if kubectl get namespace "$ns" >/dev/null 2>&1; then
     echo "[deploy/kind_cleanup] Cleaning Dr Doom workloads in namespace '$ns'..."
-    kubectl -n "$ns" delete deployment,service,configmap -l app.kubernetes.io/part-of=dr-doom --ignore-not-found=true
+    kubectl -n "$ns" delete deployment,service,configmap,pod -l app.kubernetes.io/part-of=dr-doom --ignore-not-found=true
   fi
 done
 
