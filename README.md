@@ -4,7 +4,35 @@ A local Kubernetes shutdown experiment: rehearse a rollout, inspect request evid
 
 ## Current status
 
-Shared repository foundation only. The service, runner, UI, native experiments and demo commands have not been implemented. `make check` validates the scaffold; it does not run a rehearsal.
+Work in progress. On `main`: B's runner and evidence ledger, A's sample service, kind deployment and reducer, and CI that runs an offline rollout through a real ClusterIP Service. D's read-only API and UI run against synthetic fixtures. C's Flagsmith policy adapter is in review (PR #6). No scored experiment has run yet, so no results shown anywhere are measured.
+
+## Quick start
+
+Needs Docker (running), kind, kubectl, [uv](https://docs.astral.sh/uv/) and Node 20+. Check with `./deploy/check_prereqs.sh`.
+
+```bash
+make setup          # Python 3.12 venv + pinned deps, web deps
+make test           # all Python suites + web tests
+make demo-offline   # kind cluster, sample image, offline rollout; no Flagsmith key
+make api            # terminal 1: API on :8000
+make web            # terminal 2: UI on http://localhost:5173
+make demo-down      # remove the kind cluster
+```
+
+`make demo-offline IMAGE_TAR=path/to/sample-image.tar.gz` loads the image from the CI artifact (checksum verified) instead of building it. `make demo` is the live Flagsmith route; it needs a git-ignored `.env` with the server-side key and C's bootstrap script, and stops with a clear message until both exist.
+
+## What the UI shows
+
+Run list, per-run timeline (request and pod lifecycle events, applied shutdown mode, errors, requests that were never observed) and results per profile. Every page carries a SIMULATED TRAFFIC banner, and synthetic, offline, lab and demo data are labelled. If native Flagsmith statistics or results are unavailable the UI says so; it never fills in numbers.
+
+## Limitations
+
+- Covers the bundled sample service only, not arbitrary workloads.
+- kind's load balancing differs from cloud load balancers; results are about shutdown ordering, not a specific provider.
+- All four lanes share one kind node, so CPU noise affects timing.
+- Traffic is simulated, not real users.
+- Reduction is bounded, so the reproducer may not be minimal.
+- This is not a production zero-downtime guarantee.
 
 ## Team
 
@@ -31,7 +59,7 @@ See component README files for boundaries. D owns root orchestration; use compon
 
 Python 3.12, aiohttp sample, FastAPI API, async httpx traffic, SQLite ledger, official Kubernetes client, Flagsmith SDK; React/TypeScript/Vite UI; local kind and GitHub Actions. Hosted accounts, private feedback forms, user-cluster operation and UI A/B testing are outside revision 2.
 
-`make demo`, `make demo-offline` and `make image` are future implementation deliverables, not available commands. The optional own-image adapter and Discord notification are deferred until core gates pass.
+The optional own-image adapter and Discord notification are deferred until core gates pass.
 
 ## Board provenance
 
