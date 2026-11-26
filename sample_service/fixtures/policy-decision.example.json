@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "mode": "drain_then_exit",
+  "prestop_sleep_seconds": 12.0,
+  "effective_prestop_sleep_seconds": 0.0,
+  "drain_timeout_seconds": 25.0,
+  "evaluation_source": "offline",
+  "cache_revision": "2026-11-26T00:00:00+00:00",
+  "exposure_status": "not_tracked_offline",
+  "identity": "lab-short-0001",
+  "traits": {
+    "workload_profile": "short_api",
+    "traffic": "simulated"
+  },
+  "run_context": "offline",
+  "evaluated_at_utc": "2026-11-26T07:33:41.905Z",
+  "evaluation_duration_ms": 0.252,
+  "remote_fallback_used": false,
+  "remote_fallback_duration_ms": 0.0,
+  "raw_mode": "drain_then_exit",
+  "variant": "drain_then_exit",
+  "experiment_id": 9001,
+  "clamped": false,
+  "clamp_notes": [],
+  "fallback_reason": null
+}

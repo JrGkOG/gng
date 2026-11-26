@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "cache_revision": "synthetic-rev-001",
+  "defaults": {
+    "shutdown_mode": "prestop_sleep",
+    "prestop_sleep_seconds": 12,
+    "drain_timeout_seconds": 25
+  },
+  "segments": {
+    "short_api": {
+      "shutdown_mode": "sleep_then_drain",
+      "prestop_sleep_seconds": 12,
+      "drain_timeout_seconds": 25
+    },
+    "long_requests": {
+      "shutdown_mode": "sleep_then_drain",
+      "prestop_sleep_seconds": 12,
+      "drain_timeout_seconds": 25
+    }
+  },
+  "identities": {
+    "sim-short_api-example-001": {
+      "shutdown_mode": "sleep_then_drain",
+      "prestop_sleep_seconds": 12,
+      "drain_timeout_seconds": 25
+    }
+  }
+}

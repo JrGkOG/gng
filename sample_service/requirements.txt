@@ -1,0 +1,2 @@
+# Pinned runtime dependencies for sample_service (Python 3.12, verified on 2026-11-26)
+aiohttp==3.14.5

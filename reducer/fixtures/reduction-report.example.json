@@ -1,0 +1,681 @@
+{
+  "schema_version": 1,
+  "reduced": true,
+  "label": "smallest failing case found within budget",
+  "is_global_minimum": false,
+  "stopping_reason": "replay_budget_exhausted",
+  "elapsed_seconds": 0.0007,
+  "deadline_seconds": 1200.0,
+  "budget": {
+    "max_candidates": 5,
+    "max_candidate_replays": 15,
+    "candidates_evaluated": 5,
+    "candidate_replays_used": 15,
+    "total_replays_including_confirmation": 16,
+    "lanes": [
+      "reduce-1",
+      "reduce-2",
+      "reduce-3"
+    ]
+  },
+  "metrics_comparison": {
+    "original_requests": 8,
+    "exported_requests": 1,
+    "original_concurrency": 8,
+    "exported_concurrency": 1,
+    "original_window_ms": 2400,
+    "exported_window_ms": 50
+  },
+  "initial_confirmation": [
+    {
+      "verdict": "FAIL",
+      "reason": "failure_predicate_matched",
+      "namespace": "reduce-1-init-01-78076d",
+      "lane": "reduce-1",
+      "duration_seconds": 0.0,
+      "baseline": {
+        "expected": 8,
+        "completed": 8,
+        "failed": 0,
+        "unobserved": 0
+      },
+      "rollout": {
+        "expected": 8,
+        "completed": 6,
+        "failed": 2,
+        "unobserved": 0
+      },
+      "raw_evidence": {}
+    }
+  ],
+  "attempts": [
+    {
+      "candidate_index": 1,
+      "stage": "fewer_requests",
+      "description": "fewer_requests:8->4",
+      "request_count": 4,
+      "concurrency": 4,
+      "rollout_offset_ms": 1000,
+      "fail_count": 3,
+      "pass_count": 0,
+      "inconclusive_count": 0,
+      "accepted": true,
+      "truncated_by_budget_or_deadline": false,
+      "replays": [
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-1-c1-r1-02-78076d",
+          "lane": "reduce-1",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 4,
+            "completed": 4,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 4,
+            "completed": 2,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-2-c1-r2-03-78076d",
+          "lane": "reduce-2",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 4,
+            "completed": 4,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 4,
+            "completed": 2,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-3-c1-r3-04-78076d",
+          "lane": "reduce-3",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 4,
+            "completed": 4,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 4,
+            "completed": 2,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        }
+      ],
+      "candidate_recipe": {
+        "schema_version": 1,
+        "synthetic": true,
+        "profile": "long_requests",
+        "seed": 108,
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "shutdown_mode": "prestop_sleep",
+        "termination_grace_seconds": 50,
+        "prestop_sleep_seconds": 12,
+        "drain_timeout_seconds": 25,
+        "client_settings": {
+          "http_version": "1.1",
+          "concurrency": 4,
+          "max_connections": 8,
+          "max_keepalive_connections": 4,
+          "timeout_ms": 35000
+        },
+        "requests": [
+          {
+            "request_id": "req-0001",
+            "offered_offset_ms": 0,
+            "duration_ms": 3000
+          },
+          {
+            "request_id": "req-0002",
+            "offered_offset_ms": 200,
+            "duration_ms": 4000
+          },
+          {
+            "request_id": "req-0003",
+            "offered_offset_ms": 500,
+            "duration_ms": 18000
+          },
+          {
+            "request_id": "req-0004",
+            "offered_offset_ms": 800,
+            "duration_ms": 20000
+          }
+        ],
+        "rollout_offset_ms": 1000,
+        "failure_predicate": "request_dropped"
+      }
+    },
+    {
+      "candidate_index": 2,
+      "stage": "fewer_requests",
+      "description": "fewer_requests:4->2",
+      "request_count": 2,
+      "concurrency": 2,
+      "rollout_offset_ms": 1000,
+      "fail_count": 3,
+      "pass_count": 0,
+      "inconclusive_count": 0,
+      "accepted": true,
+      "truncated_by_budget_or_deadline": false,
+      "replays": [
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-1-c2-r1-05-78076d",
+          "lane": "reduce-1",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 2,
+            "completed": 2,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 2,
+            "completed": 0,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-2-c2-r2-06-78076d",
+          "lane": "reduce-2",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 2,
+            "completed": 2,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 2,
+            "completed": 0,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-3-c2-r3-07-78076d",
+          "lane": "reduce-3",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 2,
+            "completed": 2,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 2,
+            "completed": 0,
+            "failed": 2,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        }
+      ],
+      "candidate_recipe": {
+        "schema_version": 1,
+        "synthetic": true,
+        "profile": "long_requests",
+        "seed": 108,
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "shutdown_mode": "prestop_sleep",
+        "termination_grace_seconds": 50,
+        "prestop_sleep_seconds": 12,
+        "drain_timeout_seconds": 25,
+        "client_settings": {
+          "http_version": "1.1",
+          "concurrency": 2,
+          "max_connections": 8,
+          "max_keepalive_connections": 4,
+          "timeout_ms": 35000
+        },
+        "requests": [
+          {
+            "request_id": "req-0003",
+            "offered_offset_ms": 500,
+            "duration_ms": 18000
+          },
+          {
+            "request_id": "req-0004",
+            "offered_offset_ms": 800,
+            "duration_ms": 20000
+          }
+        ],
+        "rollout_offset_ms": 1000,
+        "failure_predicate": "request_dropped"
+      }
+    },
+    {
+      "candidate_index": 3,
+      "stage": "fewer_requests",
+      "description": "fewer_requests:2->1",
+      "request_count": 1,
+      "concurrency": 1,
+      "rollout_offset_ms": 1000,
+      "fail_count": 3,
+      "pass_count": 0,
+      "inconclusive_count": 0,
+      "accepted": true,
+      "truncated_by_budget_or_deadline": false,
+      "replays": [
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-1-c3-r1-08-78076d",
+          "lane": "reduce-1",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-2-c3-r2-09-78076d",
+          "lane": "reduce-2",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-3-c3-r3-10-78076d",
+          "lane": "reduce-3",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        }
+      ],
+      "candidate_recipe": {
+        "schema_version": 1,
+        "synthetic": true,
+        "profile": "long_requests",
+        "seed": 108,
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "shutdown_mode": "prestop_sleep",
+        "termination_grace_seconds": 50,
+        "prestop_sleep_seconds": 12,
+        "drain_timeout_seconds": 25,
+        "client_settings": {
+          "http_version": "1.1",
+          "concurrency": 1,
+          "max_connections": 8,
+          "max_keepalive_connections": 4,
+          "timeout_ms": 35000
+        },
+        "requests": [
+          {
+            "request_id": "req-0004",
+            "offered_offset_ms": 800,
+            "duration_ms": 20000
+          }
+        ],
+        "rollout_offset_ms": 1000,
+        "failure_predicate": "request_dropped"
+      }
+    },
+    {
+      "candidate_index": 4,
+      "stage": "narrower_rollout_window",
+      "description": "narrower_rollout_window:200ms->100ms",
+      "request_count": 1,
+      "concurrency": 1,
+      "rollout_offset_ms": 100,
+      "fail_count": 3,
+      "pass_count": 0,
+      "inconclusive_count": 0,
+      "accepted": true,
+      "truncated_by_budget_or_deadline": false,
+      "replays": [
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-1-c4-r1-11-78076d",
+          "lane": "reduce-1",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-2-c4-r2-12-78076d",
+          "lane": "reduce-2",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-3-c4-r3-13-78076d",
+          "lane": "reduce-3",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        }
+      ],
+      "candidate_recipe": {
+        "schema_version": 1,
+        "synthetic": true,
+        "profile": "long_requests",
+        "seed": 108,
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "shutdown_mode": "prestop_sleep",
+        "termination_grace_seconds": 50,
+        "prestop_sleep_seconds": 12,
+        "drain_timeout_seconds": 25,
+        "client_settings": {
+          "http_version": "1.1",
+          "concurrency": 1,
+          "max_connections": 8,
+          "max_keepalive_connections": 4,
+          "timeout_ms": 35000
+        },
+        "requests": [
+          {
+            "request_id": "req-0004",
+            "offered_offset_ms": 0,
+            "duration_ms": 20000
+          }
+        ],
+        "rollout_offset_ms": 100,
+        "failure_predicate": "request_dropped"
+      }
+    },
+    {
+      "candidate_index": 5,
+      "stage": "narrower_rollout_window",
+      "description": "narrower_rollout_window:100ms->50ms",
+      "request_count": 1,
+      "concurrency": 1,
+      "rollout_offset_ms": 50,
+      "fail_count": 3,
+      "pass_count": 0,
+      "inconclusive_count": 0,
+      "accepted": true,
+      "truncated_by_budget_or_deadline": false,
+      "replays": [
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-1-c5-r1-14-78076d",
+          "lane": "reduce-1",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-2-c5-r2-15-78076d",
+          "lane": "reduce-2",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        },
+        {
+          "verdict": "FAIL",
+          "reason": "failure_predicate_matched",
+          "namespace": "reduce-3-c5-r3-16-78076d",
+          "lane": "reduce-3",
+          "duration_seconds": 0.0,
+          "baseline": {
+            "expected": 1,
+            "completed": 1,
+            "failed": 0,
+            "unobserved": 0
+          },
+          "rollout": {
+            "expected": 1,
+            "completed": 0,
+            "failed": 1,
+            "unobserved": 0
+          },
+          "raw_evidence": {}
+        }
+      ],
+      "candidate_recipe": {
+        "schema_version": 1,
+        "synthetic": true,
+        "profile": "long_requests",
+        "seed": 108,
+        "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "shutdown_mode": "prestop_sleep",
+        "termination_grace_seconds": 50,
+        "prestop_sleep_seconds": 12,
+        "drain_timeout_seconds": 25,
+        "client_settings": {
+          "http_version": "1.1",
+          "concurrency": 1,
+          "max_connections": 8,
+          "max_keepalive_connections": 4,
+          "timeout_ms": 35000
+        },
+        "requests": [
+          {
+            "request_id": "req-0004",
+            "offered_offset_ms": 0,
+            "duration_ms": 20000
+          }
+        ],
+        "rollout_offset_ms": 50,
+        "failure_predicate": "request_dropped"
+      }
+    }
+  ],
+  "original_recipe": {
+    "schema_version": 1,
+    "synthetic": true,
+    "profile": "long_requests",
+    "seed": 108,
+    "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "shutdown_mode": "prestop_sleep",
+    "termination_grace_seconds": 50,
+    "prestop_sleep_seconds": 12,
+    "drain_timeout_seconds": 25,
+    "client_settings": {
+      "http_version": "1.1",
+      "concurrency": 8,
+      "max_connections": 8,
+      "max_keepalive_connections": 4,
+      "timeout_ms": 35000
+    },
+    "requests": [
+      {
+        "request_id": "req-0001",
+        "offered_offset_ms": 0,
+        "duration_ms": 3000
+      },
+      {
+        "request_id": "req-0002",
+        "offered_offset_ms": 200,
+        "duration_ms": 4000
+      },
+      {
+        "request_id": "req-0003",
+        "offered_offset_ms": 500,
+        "duration_ms": 18000
+      },
+      {
+        "request_id": "req-0004",
+        "offered_offset_ms": 800,
+        "duration_ms": 20000
+      },
+      {
+        "request_id": "req-0005",
+        "offered_offset_ms": 1200,
+        "duration_ms": 3500
+      },
+      {
+        "request_id": "req-0006",
+        "offered_offset_ms": 1600,
+        "duration_ms": 2500
+      },
+      {
+        "request_id": "req-0007",
+        "offered_offset_ms": 2000,
+        "duration_ms": 3000
+      },
+      {
+        "request_id": "req-0008",
+        "offered_offset_ms": 2400,
+        "duration_ms": 2800
+      }
+    ],
+    "rollout_offset_ms": 1000,
+    "failure_predicate": "request_dropped"
+  },
+  "exported_recipe": {
+    "schema_version": 1,
+    "synthetic": true,
+    "profile": "long_requests",
+    "seed": 108,
+    "image_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "shutdown_mode": "prestop_sleep",
+    "termination_grace_seconds": 50,
+    "prestop_sleep_seconds": 12,
+    "drain_timeout_seconds": 25,
+    "client_settings": {
+      "http_version": "1.1",
+      "concurrency": 1,
+      "max_connections": 8,
+      "max_keepalive_connections": 4,
+      "timeout_ms": 35000
+    },
+    "requests": [
+      {
+        "request_id": "req-0004",
+        "offered_offset_ms": 0,
+        "duration_ms": 20000
+      }
+    ],
+    "rollout_offset_ms": 50,
+    "failure_predicate": "request_dropped",
+    "reduction": {
+      "reduced": true,
+      "label": "smallest failing case found within budget",
+      "is_global_minimum": false,
+      "stopping_reason": "replay_budget_exhausted",
+      "candidates_evaluated": 5,
+      "candidate_replays_used": 15,
+      "elapsed_seconds": 0.0007
+    }
+  }
+}

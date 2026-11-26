@@ -1,0 +1,39 @@
+# OPTIONAL lane namespaces (lane-1..lane-4) for manual use only (A11).
+# B's runner creates a fresh lane-N for every rehearsal and deletes it afterwards
+# (runner/namespace.py), so pre-creating these makes the runner fail with 409 AlreadyExists.
+# kind_setup.sh applies this file only with CREATE_LANES=1.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lane-1
+  labels:
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/namespace-role: lane
+    dr-doom.io/lane: lane-1
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lane-2
+  labels:
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/namespace-role: lane
+    dr-doom.io/lane: lane-2
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lane-3
+  labels:
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/namespace-role: lane
+    dr-doom.io/lane: lane-3
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lane-4
+  labels:
+    app.kubernetes.io/part-of: dr-doom
+    dr-doom.io/namespace-role: lane
+    dr-doom.io/lane: lane-4
