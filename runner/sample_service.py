@@ -39,7 +39,7 @@ def collect_service_evidence(
     directly to HTTP dispatch or rollout offsets on the runner's timeline.
     """
     completed: dict[str, bool] = {}
-    decisions: dict[tuple[str, str], PodObservation] = {}
+    decisions: dict[tuple[str, str, bool], PodObservation] = {}
     for observed_offset_ms, snapshot in captures:
         for line in snapshot.splitlines():
             if not line.lstrip().startswith("{"):
@@ -57,8 +57,13 @@ def collect_service_evidence(
                 mode = row.get("applied_mode")
                 if isinstance(mode, str) and mode:
                     decisions.setdefault(
-                        (pod_uid, mode),
-                        PodObservation(pod_uid, "shutdown_mode_applied", observed_offset_ms, mode),
+                        (pod_uid, mode, bool(row.get("fallback_reason"))),
+                        PodObservation(
+                            pod_uid,
+                            "shutdown_mode_fallback" if row.get("fallback_reason") else "shutdown_mode_applied",
+                            observed_offset_ms,
+                            mode,
+                        ),
                     )
             if row.get("event") == "request_completed":
                 request_id, status = row.get("request_id"), row.get("http_status")

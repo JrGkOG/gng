@@ -53,3 +53,14 @@ class PodLogCaptureTests(unittest.IsolatedAsyncioTestCase):
         evidence = capture.evidence("run", frozenset({"old"}))
         self.assertEqual([event.applied_mode for event in evidence.shutdown_events],
                          ["sleep_then_drain"])
+
+    async def test_preserves_fallback_even_when_it_serves_the_assigned_mode(self):
+        decision = dict(schema_version=1, run_id="run", pod_uid="old",
+                        event="shutdown_mode_applied", applied_mode="prestop_sleep")
+        snapshots = [(1, json.dumps(decision)),
+                     (2, json.dumps(decision | {"fallback_reason": "no_flagsmith_configuration"}))]
+        evidence = collect_service_evidence(
+            snapshots, run_id="run", original_pod_uids=frozenset({"old"}),
+        )
+        self.assertEqual([event.kind for event in evidence.shutdown_events],
+                         ["shutdown_mode_applied", "shutdown_mode_fallback"])

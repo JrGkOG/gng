@@ -38,6 +38,8 @@ def score_rehearsal(
 
     recorded_modes: dict[str, set[str | None]] = {uid: set() for uid in old_pod_uids}
     for event in evidence.rollout.events:
+        if event.pod_uid in recorded_modes and event.kind == "shutdown_mode_fallback":
+            return Score(False, False, "applied_policy_fallback")
         if event.kind == "shutdown_mode_applied" and event.pod_uid in recorded_modes:
             recorded_modes[event.pod_uid].add(event.applied_mode)
     if any(not modes or None in modes for modes in recorded_modes.values()):
