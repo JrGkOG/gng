@@ -1,0 +1,22 @@
+# Local state and credentials
+.board/
+.env
+.env.*
+!.env.example
+.envrc
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+dist/
+coverage/
+*.sqlite
+*.sqlite3
+*.db
+artifacts/
+secrets/
+.DS_Store

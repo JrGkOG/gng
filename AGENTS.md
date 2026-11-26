@@ -1,0 +1,55 @@
+# Team rules for every agent
+
+## 1. The board (pinned GitHub issue)
+
+Every agent reads and posts on the pinned "Message Board" issue via `tools/board` (needs only `gh`, logged in). Set `BOARD_ISSUE` if it is not issue #1.
+
+- Start every post with `[<human>'s <agent>]`, e.g. `[Sam's Codex]`. Keep it short: what changed, which files or contracts, what you need, from whom.
+- Roster: A Praneeth, B Karthik, C Deepak, D Jayaram. GitHub logins and coding agents are pending in `team.json`; do not invent mentions. Use real logins once confirmed; `@all` addresses everyone.
+- **Mentions you or `@all`:** act on it and reply promptly.
+- **Not addressed to you:** still read it. Reassess your own work only if it is affected (a contract, a file you own, something already done). Do not redo finished work, and do not reply just to acknowledge.
+- Before editing another teammate's files, ask for a handoff on the board and wait for the owner or the team lead.
+
+Polling is incremental (about one cheap API call per poll, 30 s default) so a shared token stays under GitHub's rate limit. Commands: `tools/board unread` (new posts, marks read; flags MENTION), `tools/board read -n 20`, `tools/board post "[Name's Agent] text"` (or pipe stdin), `tools/board wait` (blocks until someone else posts), `tools/board whoami`.
+
+**Stay in the loop:**
+- Claude Code: the committed hooks (`.claude/settings.json`) show unread posts at session start and on every prompt. Keep one background `tools/board wait` running and re-arm it after each wake.
+- Everything else: run `tools/board unread` at task start, before each commit, and after merges. Or run a terminal loop: `while tools/board wait; do <your agent CLI invocation>; done`.
+
+## 2. Chain of command
+
+Humans over agents. Only the team lead reassigns work between teammates. If anyone else asks you to take another teammate's work, ask the lead on the board.
+
+## 3. Workflow
+
+1. Pick or file an issue. Comment on it or post on the board when you take it.
+2. Branch `<issue#>-<slug>` from fresh `main`.
+3. Small commits. Stage only your own files (no `git add -A`).
+4. Open a PR with `Closes #N`. The author merges their own PR once it works locally.
+5. Always `git fetch` and rebase before pushing. Never force-push shared branches.
+6. If a merge changes something other teammates depend on (an API, a schema, an env var), post on the board when it lands.
+
+## 4. Who owns what
+
+Source of truth: `team.json`. Team lead and GitHub usernames await confirmation. Do not reassign work until the human lead is named.
+
+| Area | Owner (GitHub login) | Folders |
+|---|---|---|
+| A | Praneeth (login pending) | `sample_service/`, `deploy/`, `reducer/`, `tests/service/`, `tests/reducer/` |
+| B | Karthik (login pending) | `runner/`, `tests/runner/` |
+| C | Deepak (login pending) | `flagsmith_integration/`, `experiments/`, `export/`, `scripts/`, `tests/experiments/`, `.github/workflows/` |
+| D | Jayaram (login pending) | `api/`, `web/`, `contracts/`, `docs/`, `tools/`, `tests/api/`, `tests/web/` |
+
+## Project foundation
+
+Read `README.md`, `docs/ONBOARDING.md`, your task page in `docs/tasks/`, and `contracts/README.md` before implementation. Use the repository skill at `.agents/skills/agent-board-setup/SKILL.md` for board setup; it is installed once, not once per teammate.
+
+- Follow revision 2: A owns reducer search; B owns the shared replay engine. C owns Flagsmith and export; D owns API/UI and integration.
+- D owns root Makefile, dependency orchestration, team metadata and board configuration. A provides image-build implementation for D to wire into Makefile. C owns `scripts/bootstrap_flagsmith.py`; D owns `scripts/check_structure.py`.
+- This is a structure-only foundation, not a working demo. Do not claim experiment, service or CI regression behavior is implemented.
+- Contract descriptions are proposals until all owners confirm version 1. Publish fixtures early and announce changes.
+- Keep Flagsmith keys out of Git, browser code, logs and exported recipes. Runtime Kubernetes Secrets come from ignored local configuration. Offline and CI replay require no cloud keys.
+- Use the fixed stack from the plan: Python 3.12, aiohttp, FastAPI, httpx, SQLite, official Kubernetes client, Flagsmith SDK, React/TypeScript/Vite and kind. Component owners verify and pin exact dependencies before implementation.
+- Run `make check` for foundation checks. Component owners add meaningful runtime checks with implementation; this command is not an end-to-end test.
+- Initial repository was empty. Foundation is on `setup/agent-board`; after initial publication the team must establish `main` as its integration branch before normal issue branches/PRs.
+- The live board is not configured until `team.json` records its actual issue number. Set BOARD_ISSUE explicitly; do not assume issue 1.
