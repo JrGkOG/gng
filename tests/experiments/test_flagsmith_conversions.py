@@ -169,3 +169,46 @@ def test_from_env_builds_working_publisher(fake, tmp_path):
         outbox_path=tmp_path / "outbox.jsonl",
     )
     assert run(pub(identity(), EVENT)).status == "delivered"
+
+
+def cli_env(fake: FakeFlagsmith) -> dict:
+    return {"FLAGSMITH_ENVIRONMENT_KEY": TEST_KEY, "FLAGSMITH_EVENTS_API_URL": fake.base_url}
+
+
+def test_cli_reconcile_reports_and_exit_code(fake, tmp_path, capsys, monkeypatch):
+    from flagsmith_integration.conversions import main
+
+    path = tmp_path / "outbox.jsonl"
+    fake.events_responses.extend([(503, {})] * 3)
+    run(publisher(fake, path)(identity(), EVENT))
+    for key, value in cli_env(fake).items():
+        monkeypatch.setenv(key, value)
+
+    assert main(["reconcile", "--outbox", str(path)]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert (report["pending"], report["delivered"]) == (1, 0)
+
+    assert main(["retry", "--outbox", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["pending"] == 0
+    assert main(["reconcile", "--outbox", str(path)]) == 0
+
+
+def test_cli_output_never_contains_key(fake, tmp_path, capsys, monkeypatch):
+    from flagsmith_integration.conversions import main
+
+    path = tmp_path / "outbox.jsonl"
+    run(publisher(fake, path)(identity(), EVENT))
+    for key, value in cli_env(fake).items():
+        monkeypatch.setenv(key, value)
+    main(["reconcile", "--outbox", str(path)])
+    main(["retry", "--outbox", str(path)])
+    captured = capsys.readouterr()
+    assert TEST_KEY not in captured.out + captured.err
+
+
+def test_cli_reconcile_works_without_key(tmp_path, capsys, monkeypatch):
+    from flagsmith_integration.conversions import main
+
+    monkeypatch.delenv("FLAGSMITH_ENVIRONMENT_KEY", raising=False)
+    assert main(["reconcile", "--outbox", str(tmp_path / "empty.jsonl")]) == 0
+    assert json.loads(capsys.readouterr().out)["pending"] == 0

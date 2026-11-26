@@ -137,3 +137,39 @@ against Flagsmith cloud.**
   exposes `close`. So `queued` means buffered, not delivered (C05 owns reconciliation).
 - `_environment_updated_at` (the revision) is a private SDK attribute. Re-check it on any SDK
   upgrade.
+
+## Conversions (C05, for B)
+
+Durable, confirmed delivery of `zero_dropped_requests`. The design and plan are in
+`design/2026-11-26-conversion-publisher-*.md`.
+
+```python
+from flagsmith_integration.conversions import ConversionPublisher
+
+publisher = ConversionPublisher.from_env()   # at runner start; raises ValueError without FLAGSMITH_ENVIRONMENT_KEY
+# pass it as B's hook: await deliver_conversion(identity, score, publisher)
+disposition = await publisher(identity, "zero_dropped_requests")   # never raises
+```
+
+- **Disposition:** `{event_id, status, attempts, last_error}`. `status` is one of:
+  - `delivered`: the events API accepted it;
+  - `rejected`: permanently refused (the API's `rejected` list, a 4xx, or unserialisable
+    traits);
+  - `pending`: transient failure after 3 attempts, or a bad key (`auth_error`);
+  - `duplicate_suppressed`: already delivered earlier, so nothing was sent.
+
+  It is also logged as one `conversion_disposition {json}` line.
+- **Outbox:** `artifacts/c05-outbox.jsonl` (git-ignored, append-only, fsynced). It survives
+  restarts and never holds the key. Use one publisher process per outbox file.
+- **Event identity:** `event_id = sha256(identifier + "\n" + event)`. One run is one identity,
+  so each run converts at most once.
+- **Recovery:** `python -m flagsmith_integration.conversions retry` resends pending
+  conversions (it needs the key in the environment).
+  `python -m flagsmith_integration.conversions reconcile` prints counts and IDs and needs no
+  key. Both take `--outbox PATH`. Exit code 1 means something still needs attention.
+- **At-least-once:** if Flagsmith accepted a conversion but the reply was lost, the event is
+  sent again. That is harmless only if the Flagsmith metric for `zero_dropped_requests` counts
+  **identities with at least one occurrence**. Check the metric type when creating it (C05/C06).
+- **Payload:** the same shape the pinned SDK sends, with `metadata = {event_id, source:
+  "dr-doom-c05"}` and the original timestamp kept across retries. It goes to
+  `FLAGSMITH_EVENTS_API_URL` (default `https://events.api.flagsmith.com`) at `/v1/events`.

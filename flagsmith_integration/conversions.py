@@ -109,15 +109,7 @@ class ConversionPublisher:
             return tuple([_log(await self._deliver(entry)) for entry in pending])
 
     def reconcile(self) -> dict[str, Any]:
-        entries = self._outbox.entries()
-        ids = {status: [e.event_id for e in entries if e.status == status] for status in (DELIVERED, PENDING, REJECTED)}
-        return {
-            "delivered": len(ids[DELIVERED]),
-            "pending": len(ids[PENDING]),
-            "rejected": len(ids[REJECTED]),
-            "pending_ids": ids[PENDING],
-            "rejected_ids": ids[REJECTED],
-        }
+        return _reconcile_outbox(self._outbox.path)
 
     async def _publish(self, identity: Identity, event: str) -> Disposition:
         existing = self._outbox.get(event_id_for(identity.identifier, event))
@@ -150,3 +142,39 @@ class ConversionPublisher:
             if attempt + 1 < self._max_attempts:
                 await asyncio.sleep(self._backoff[min(attempt, len(self._backoff) - 1)])
         return _disposition(entry)
+
+
+def _reconcile_outbox(path: Path) -> dict[str, Any]:
+    entries = Outbox(path).entries()
+    ids = {status: [e.event_id for e in entries if e.status == status] for status in (DELIVERED, PENDING, REJECTED)}
+    return {
+        "delivered": len(ids[DELIVERED]),
+        "pending": len(ids[PENDING]),
+        "rejected": len(ids[REJECTED]),
+        "pending_ids": ids[PENDING],
+        "rejected_ids": ids[REJECTED],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``reconcile`` (no key needed) exits 1 if anything is pending or rejected;
+    ``retry`` resends pending conversions and exits 1 if any remain pending."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m flagsmith_integration.conversions")
+    parser.add_argument("command", choices=["reconcile", "retry"])
+    parser.add_argument("--outbox", default=str(DEFAULT_OUTBOX))
+    args = parser.parse_args(argv)
+    if args.command == "reconcile":
+        report = _reconcile_outbox(Path(args.outbox))
+        print(json.dumps(report, indent=2))
+        return 1 if report["pending"] or report["rejected"] else 0
+    publisher = ConversionPublisher.from_env(outbox_path=args.outbox)
+    asyncio.run(publisher.retry_pending())
+    report = publisher.reconcile()
+    print(json.dumps(report, indent=2))
+    return 1 if report["pending"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
