@@ -3,9 +3,10 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
-from runner.evidence import RequestObservation, RequestOutcome
+from runner.evidence import PodObservation, RequestObservation, RequestOutcome
 from runner.ledger import EvidenceLedger
 from runner.profiles import ClientSettings, TrafficProfile
+from runner.rollout import RolloutTiming
 from runner.workload import plan_workload
 
 
@@ -55,3 +56,41 @@ class EvidenceLedgerTests(unittest.TestCase):
         snapshot = self.ledger.read_run("run-1")
         self.assertEqual(snapshot["state"], "running")
         self.assertTrue(all(r["outcome"] is None for r in snapshot["requests"]))
+
+    def test_reopened_ledger_keeps_pod_events_and_separate_rollout_clocks(self):
+        events = [PodObservation("old", "shutdown_mode_applied", 20, "sleep_then_drain"),
+                  PodObservation("new", "endpoint_ready", 25),
+                  PodObservation("old", "deleted", 100)]
+        timing = RolloutTiming(10, 30, 100)
+        self.ledger.finish_run("run-1", [self.completed], pod_events=events, timing=timing)
+        self.ledger.finish_run("run-1", [self.completed], pod_events=events, timing=timing)
+        snapshot = EvidenceLedger(self.path).read_run("run-1")
+        self.assertEqual([event["kind"] for event in snapshot["pod_events"]],
+                         ["shutdown_mode_applied", "endpoint_ready", "deleted"])
+        self.assertEqual(snapshot["pod_events"][0]["applied_mode"], "sleep_then_drain")
+        self.assertEqual(snapshot["rollout_timing"]["deployment_complete_offset_ms"], 30)
+        self.assertEqual(snapshot["rollout_timing"]["guardrail_complete_offset_ms"], 100)
+        with self.assertRaisesRegex(ValueError, "different evidence"):
+            self.ledger.finish_run("run-1", [self.completed], pod_events=events[:-1], timing=timing)
+
+    def test_invalid_clock_rolls_back_pod_and_request_evidence(self):
+        events = [PodObservation("old", "deleted", 5)]
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.ledger.finish_run(
+                "run-1", [self.completed], pod_events=events, timing=RolloutTiming(20, 30, 5),
+            )
+        snapshot = self.ledger.read_run("run-1")
+        self.assertEqual(snapshot["state"], "running")
+        self.assertEqual(snapshot["pod_events"], [])
+        self.assertIsNone(snapshot["requests"][0]["outcome"])
+
+    def test_migrates_version_one_without_losing_existing_runs(self):
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("DROP TABLE pod_events")
+            connection.execute("DROP TABLE rollout_timings")
+            connection.execute("PRAGMA user_version = 1")
+        snapshot = EvidenceLedger(self.path).read_run("run-1")
+        self.assertEqual(snapshot["state"], "running")
+        self.assertEqual(len(snapshot["requests"]), 2)
+        self.assertEqual(snapshot["pod_events"], [])
+        self.assertIsNone(snapshot["rollout_timing"])

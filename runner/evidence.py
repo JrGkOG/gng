@@ -35,6 +35,20 @@ class RequestObservation:
             raise ValueError("a failed or unobserved request needs a reason")
 
 
+@dataclass(frozen=True)
+class PodObservation:
+    pod_uid: str
+    kind: str
+    offset_ms: int
+    applied_mode: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.pod_uid or not self.kind:
+            raise ValueError("pod_uid and observation kind are required")
+        if type(self.offset_ms) is not int or self.offset_ms < 0:
+            raise ValueError("observation offset must be a nonnegative integer")
+
+
 def reconcile_requests(
     expected_ids: Iterable[str], observations: Iterable[RequestObservation]
 ) -> tuple[RequestObservation, ...]:

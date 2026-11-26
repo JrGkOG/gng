@@ -5,12 +5,13 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-from runner.evidence import RequestObservation, RequestOutcome, reconcile_requests
+from runner.evidence import PodObservation, RequestObservation, RequestOutcome, reconcile_requests
 from runner.profiles import ClientSettings
+from runner.rollout import RolloutTiming
 from runner.workload import WorkloadPlan
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 CREATE_RUNS = """
 CREATE TABLE runs (
@@ -42,6 +43,28 @@ CREATE TABLE requests (
 """
 
 
+CREATE_EVENTS = """
+CREATE TABLE pod_events (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    position INTEGER NOT NULL,
+    pod_uid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    offset_ms INTEGER NOT NULL CHECK (offset_ms >= 0),
+    applied_mode TEXT,
+    PRIMARY KEY (run_id, position)
+)
+"""
+
+CREATE_TIMINGS = """
+CREATE TABLE rollout_timings (
+    run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(run_id),
+    patch_ack_offset_ms INTEGER NOT NULL CHECK (patch_ack_offset_ms >= 0),
+    deployment_complete_offset_ms INTEGER CHECK (deployment_complete_offset_ms >= patch_ack_offset_ms),
+    guardrail_complete_offset_ms INTEGER CHECK (guardrail_complete_offset_ms >= patch_ack_offset_ms)
+)
+"""
+
+
 class EvidenceLedger:
     """Open short-lived connections so independent lanes can share one file."""
 
@@ -55,6 +78,9 @@ class EvidenceLedger:
             if version == 0:
                 connection.execute(CREATE_RUNS)
                 connection.execute(CREATE_REQUESTS)
+            if version in (0, 1):
+                connection.execute(CREATE_EVENTS)
+                connection.execute(CREATE_TIMINGS)
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             elif version != SCHEMA_VERSION:
                 raise ValueError(f"unsupported evidence ledger version: {version}")
@@ -93,8 +119,24 @@ class EvidenceLedger:
                 ),
             )
 
-    def finish_run(self, run_id: str, observations: Iterable[RequestObservation]) -> None:
-        """Finalize request evidence atomically, retaining missing observations."""
+    def finish_run(
+        self,
+        run_id: str,
+        observations: Iterable[RequestObservation],
+        *,
+        pod_events: Iterable[PodObservation] = (),
+        timing: RolloutTiming | None = None,
+    ) -> None:
+        """Finalize request, pod, and rollout evidence in the same transaction."""
+        event_rows = tuple(
+            (event.pod_uid, event.kind, event.offset_ms, event.applied_mode)
+            for event in pod_events
+        )
+        timing_row = (
+            (timing.patch_ack_offset_ms, timing.deployment_complete_offset_ms,
+             timing.guardrail_complete_offset_ms)
+            if timing is not None else None
+        )
         with closing(self._connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             run = connection.execute("SELECT state FROM runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -114,7 +156,21 @@ class EvidenceLedger:
                     )
                     for row in rows
                 )
-                if stored != resolved:
+                saved_events = connection.execute(
+                    """SELECT pod_uid, kind, offset_ms, applied_mode FROM pod_events
+                       WHERE run_id = ? ORDER BY position""",
+                    (run_id,),
+                ).fetchall()
+                saved_timing = connection.execute(
+                    """SELECT patch_ack_offset_ms, deployment_complete_offset_ms,
+                              guardrail_complete_offset_ms FROM rollout_timings WHERE run_id = ?""",
+                    (run_id,),
+                ).fetchone()
+                if (
+                    stored != resolved
+                    or tuple(map(tuple, saved_events)) != event_rows
+                    or (tuple(saved_timing) if saved_timing is not None else None) != timing_row
+                ):
                     raise ValueError(f"run already finalized with different evidence: {run_id}")
                 return
 
@@ -127,6 +183,19 @@ class EvidenceLedger:
                     for observation in resolved
                 ),
             )
+            connection.executemany(
+                """INSERT INTO pod_events (run_id, position, pod_uid, kind, offset_ms, applied_mode)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                ((run_id, position, *row) for position, row in enumerate(event_rows)),
+            )
+            if timing_row is not None:
+                connection.execute(
+                    """INSERT INTO rollout_timings (
+                           run_id, patch_ack_offset_ms, deployment_complete_offset_ms,
+                           guardrail_complete_offset_ms
+                       ) VALUES (?, ?, ?, ?)""",
+                    (run_id, *timing_row),
+                )
             connection.execute("UPDATE runs SET state = 'completed' WHERE run_id = ?", (run_id,))
 
     def read_run(self, run_id: str) -> dict:
@@ -142,4 +211,19 @@ class EvidenceLedger:
                    WHERE run_id = ? ORDER BY position""",
                 (run_id,),
             ).fetchall()
-            return dict(run) | {"seed": int(run["seed"]), "requests": [dict(row) for row in requests]}
+            pod_events = connection.execute(
+                """SELECT pod_uid, kind, offset_ms, applied_mode FROM pod_events
+                   WHERE run_id = ? ORDER BY position""",
+                (run_id,),
+            ).fetchall()
+            timing = connection.execute(
+                """SELECT patch_ack_offset_ms, deployment_complete_offset_ms,
+                          guardrail_complete_offset_ms FROM rollout_timings WHERE run_id = ?""",
+                (run_id,),
+            ).fetchone()
+            return dict(run) | {
+                "seed": int(run["seed"]),
+                "requests": [dict(row) for row in requests],
+                "pod_events": [dict(row) for row in pod_events],
+                "rollout_timing": dict(timing) if timing is not None else None,
+            }
