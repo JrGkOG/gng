@@ -100,14 +100,17 @@ def test_cli_distinguishes_forbidden_and_missing(monkeypatch, capsys, status, co
     assert got == code and json.loads(out.out)["status"] == kind
 
 
-def test_help_and_missing_commands(capsys):
+def test_help_and_missing_commands(monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["--help"])
     assert e.value.code == 0 and "inspect" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         cli.main(["inspect", "--help"])
-    assert cli.main(["watch"]) == 2
-    assert "#26" in capsys.readouterr().err
+
+    missing = cli.Command("missing", "doom._test_missing_command", "Unimplemented test command", "#999")
+    monkeypatch.setattr(cli, "COMMANDS", (missing,))
+    assert cli.main(["missing"]) == 2
+    assert "being built in #999" in capsys.readouterr().err
 
 
 def test_inspect_requires_explicit_context_before_touching_kubeconfig(monkeypatch, capsys):
