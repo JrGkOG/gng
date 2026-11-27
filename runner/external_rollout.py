@@ -189,7 +189,6 @@ async def observe_external_rollout(
                 replacements = {pid: p for pid, p in inventory.items()
                                 if controller_uid(p, "ReplicaSet") == rs_uid}
                 prior = {pid: p for pid, p in inventory.items() if pid not in replacements}
-                endpoint_events = endpoints.record(endpoint_state, observed_at)
                 complete = desired > 0 and _controller_complete(dep, desired)
 
                 if target is None:
@@ -197,11 +196,13 @@ async def observe_external_rollout(
                     started = before_template is not None and key != before_template
                     if not late and not started:
                         before_template, baseline = key, inventory
-                        baseline_endpoints = {pid: (state, observed_at) for pid, state in endpoint_state.items()
-                                              if pid in baseline}
+                        baseline_state = {pid: state for pid, state in endpoint_state.items()
+                                          if pid in baseline}
+                        endpoints.record(baseline_state, observed_at)
+                        baseline_endpoints = {pid: (state, observed_at) for pid, state in baseline_state.items()}
                         await asyncio.sleep(poll_seconds)
                         continue
-                    first_old = prior if late else (baseline | prior)
+                    first_old = prior if late and rs_uid is not None else baseline
                     target = _Target(
                         key, generation, desired, set(first_old),
                         {pid: name for pid, pod in first_old.items()
@@ -244,9 +245,9 @@ async def observe_external_rollout(
                         ))
                 for pid in sorted(target.original_uids - present):
                     _add(report, observed, WatchEvent(pid, "deleted", observed_at))
-                for event in endpoint_events:
-                    if event.pod_uid not in target.original_uids | new_uids:
-                        continue
+                tracked = target.original_uids | new_uids
+                scoped_endpoints = {pid: state for pid, state in endpoint_state.items() if pid in tracked}
+                for event in endpoints.record(scoped_endpoints, observed_at):
                     report.events.append(WatchEvent(event.pod_uid, event.kind, event.offset_ms))
                     if event.kind == "endpoint_removed":
                         endpoint_removed.add(event.pod_uid)

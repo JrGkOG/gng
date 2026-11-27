@@ -119,6 +119,18 @@ class ExternalRolloutTests(unittest.IsolatedAsyncioTestCase):
         condition = next(event for event in result.events if event.kind == "ready")
         self.assertEqual(condition.kubernetes_timestamp, "2026-01-01T00:00:00+00:00")
 
+    async def test_endpoint_is_reported_once_replacement_ownership_is_known(self):
+        old, new = replica_set("old", 1), replica_set("new", 2)
+        report = await self.watch([
+            (deployment("old", 1), [old], [pod("old")], [endpoint("old")]),
+            (deployment("new", 2, complete=False), [old], [pod("old")],
+             [endpoint("old"), endpoint("new")]),
+            (deployment("new", 2), [old, new], [pod("new")], [endpoint("new")]),
+        ], timeout=0.75)
+        self.assertEqual(report.status, "complete")
+        self.assertIn(("pod-new", "endpoint_ready"), [(event.pod_uid, event.kind) for event in report.events])
+        self.assertIn(("pod-old", "endpoint_removed"), [(event.pod_uid, event.kind) for event in report.events])
+
     async def test_late_attach_does_not_claim_unobserved_endpoint_removal(self):
         sets = [replica_set("old", 1), replica_set("new", 2)]
         result = await self.watch([
