@@ -1,9 +1,13 @@
 import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
+from io import BytesIO
+import json
 from types import SimpleNamespace as Object
 import unittest
 from unittest.mock import Mock, patch
+
+from urllib3.response import HTTPResponse
 
 from runner.external_rollout import WatchReport, observe_external_rollout
 from runner.watch_cli import _positive_seconds
@@ -51,8 +55,8 @@ def pod(name, *, ready=True):
 
 
 def endpoint(name, *, ready=True):
-    return Object(target_ref=Object(kind="Pod", uid=f"pod-{name}"),
-                  conditions=Object(terminating=False, ready=ready))
+    return {"targetRef": {"kind": "Pod", "uid": f"pod-{name}"},
+            "conditions": {"terminating": False, "ready": ready}}
 
 
 class ExternalRolloutTests(unittest.IsolatedAsyncioTestCase):
@@ -71,7 +75,10 @@ class ExternalRolloutTests(unittest.IsolatedAsyncioTestCase):
             return Object(items=objects(2))
 
         def slices(*_args, **_kwargs):
-            return Object(items=[Object(endpoints=objects(3))])
+            return HTTPResponse(
+                body=BytesIO(json.dumps({"items": [{"endpoints": objects(3)}]}).encode()),
+                preload_content=False,
+            )
 
         apps.read_namespaced_deployment.side_effect = read
         apps.list_namespaced_replica_set.side_effect = lambda *a, **k: Object(items=objects(1))
@@ -151,6 +158,24 @@ class ExternalRolloutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.reason, "no_rollout_observed")
         self.assertIsNone(result.revision)
         self.assertIsNone(result.handoff_complete_offset_ms)
+
+    async def test_null_endpoints_without_rollout_reports_gap_once(self):
+        result = await self.watch([
+            (deployment("old", 1), [replica_set("old", 1)], [pod("old")], None),
+        ])
+        self.assertEqual((result.status, result.reason), ("partial", "no_rollout_observed"))
+        self.assertEqual(result.gaps, ["service_has_no_endpoints"])
+
+    async def test_rollout_retains_empty_service_gap_after_endpoints_return(self):
+        old, new = replica_set("old", 1), replica_set("new", 2)
+        report = await self.watch([
+            (deployment("old", 1), [old], [pod("old")], [endpoint("old")]),
+            (deployment("new", 2, complete=False), [old, new], [pod("old"), pod("new")], None),
+            (deployment("new", 2), [old, new], [pod("new")], [endpoint("new")]),
+        ], timeout=0.75)
+        self.assertEqual((report.status, report.reason), ("complete", "handoff_observed"))
+        self.assertIn("service_has_no_endpoints", report.gaps)
+        self.assertIn(("pod-old", "endpoint_removed"), [(event.pod_uid, event.kind) for event in report.events])
 
     async def test_timeout_during_rollout_preserves_observed_events(self):
         sets = [replica_set("old", 1), replica_set("new", 2)]

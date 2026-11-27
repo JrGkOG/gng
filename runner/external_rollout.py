@@ -154,7 +154,7 @@ async def observe_external_rollout(
                     report.reason = "rollout_superseded"
                     break
                 selector = selector_text(dep.spec.selector)
-                sets, pods, endpoint_state = await asyncio.gather(
+                sets, pods, endpoint_snapshot = await asyncio.gather(
                     asyncio.to_thread(apps.list_namespaced_replica_set, namespace,
                                       label_selector=selector, _request_timeout=3),
                     asyncio.to_thread(core.list_namespaced_pod, namespace,
@@ -167,6 +167,9 @@ async def observe_external_rollout(
                 if (latest.metadata.uid, latest.metadata.generation) != (uid, generation):
                     # A spec change raced these LISTs. Keep the previous coherent sample.
                     continue
+                if not endpoint_snapshot.has_endpoints and "service_has_no_endpoints" not in report.gaps:
+                    report.gaps.append("service_has_no_endpoints")
+                endpoint_state = endpoint_snapshot.pods
                 observed_at = offset()
                 owned = {rs.metadata.uid: rs for rs in sets.items
                          if controller_uid(rs, "Deployment") == uid}

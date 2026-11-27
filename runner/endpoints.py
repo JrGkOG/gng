@@ -1,8 +1,17 @@
 """Record changes in the sample Service's EndpointSlice membership."""
 
+from dataclasses import dataclass
+import json
+
 from kubernetes.client import DiscoveryV1Api
 
 from runner.evidence import PodObservation
+
+
+@dataclass(frozen=True)
+class EndpointSnapshot:
+    pods: dict[str, str]
+    has_endpoints: bool
 
 
 class EndpointObserver:
@@ -13,28 +22,35 @@ class EndpointObserver:
         self.previous: dict[str, str] = {}
 
     def sample(self, offset_ms: int) -> tuple[PodObservation, ...]:
-        return self.record(self.read(), offset_ms)
+        return self.record(self.read().pods, offset_ms)
 
-    def read(self) -> dict[str, str]:
-        slices = self.api.list_namespaced_endpoint_slice(
+    def read(self) -> EndpointSnapshot:
+        # The generated model rejects endpoints: null, which kind can return for an empty Service.
+        with self.api.list_namespaced_endpoint_slice(
             self.namespace, label_selector=f"kubernetes.io/service-name={self.service}",
-            _request_timeout=3,
-        )
+            _request_timeout=3, _preload_content=False,
+        ) as response:
+            slices = json.loads(response.data)["items"]
+
         current: dict[str, str] = {}
-        for item in slices.items:
-            for endpoint in item.endpoints:
-                target = endpoint.target_ref
-                if target is None or target.kind != "Pod" or not target.uid:
+        has_endpoints = False
+        for item in slices:
+            entries = item.get("endpoints") or []
+            has_endpoints |= bool(entries)
+            for endpoint in entries:
+                target = endpoint.get("targetRef") or {}
+                uid = target.get("uid")
+                if target.get("kind") != "Pod" or not uid:
                     continue
-                conditions = endpoint.conditions
-                if conditions is not None and conditions.terminating is True:
+                conditions = endpoint.get("conditions") or {}
+                if conditions.get("terminating") is True:
                     kind = "endpoint_terminating"
-                elif conditions is not None and conditions.ready is True:
+                elif conditions.get("ready") is True:
                     kind = "endpoint_ready"
                 else:
                     kind = "endpoint_not_ready"
-                current[target.uid] = kind
-        return current
+                current[uid] = kind
+        return EndpointSnapshot(current, has_endpoints)
 
     def record(self, current: dict[str, str], offset_ms: int) -> tuple[PodObservation, ...]:
         changes = [
