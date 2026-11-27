@@ -1,10 +1,9 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { sign } from "./City3D";
-import { mountScene } from "./Scene";
+import { mountScene, sign } from "./Scene";
 import type { ProfileResult } from "./api";
 
-const HUE: Record<string, number> = { none: 0xff3b3b, prestop_sleep: 0x2de2e6, sleep_then_drain: 0xff2e88, drain_then_exit: 0xb14cff };
+const HUE: Record<string, number> = { none: 0xff4d3d, prestop_sleep: 0x7fd8ff, sleep_then_drain: 0x39ff88, drain_then_exit: 0xd4af37 };
 
 /**
  * Drain Heights: one tower per shutdown strategy. Height = eligible runs,
@@ -14,8 +13,8 @@ const HUE: Record<string, number> = { none: 0xff3b3b, prestop_sleep: 0x2de2e6, s
 export default function Skyline3D({ profile }: { profile: ProfileResult }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => mountScene(host.current!, (scene, camera) => {
-    scene.fog = new THREE.Fog(0x12041f, 20, 80);
-    const grid = new THREE.GridHelper(120, 60, 0xff2e88, 0x3a1f4d);
+    scene.fog = new THREE.Fog(0x050a08, 20, 80);
+    const grid = new THREE.GridHelper(120, 60, 0xd4af37, 0x1d2b24);
     (grid.material as THREE.Material).transparent = true; (grid.material as THREE.Material).opacity = 0.5;
     scene.add(grid);
     const most = Math.max(1, ...profile.arms.map((a) => a.runs));
@@ -31,7 +30,7 @@ export default function Skyline3D({ profile }: { profile: ProfileResult }) {
       t.userData = { base: 0.55 };
       // windows
       for (let y = 1; y < h - 0.5; y += 1.2) {
-        const w = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.25), new THREE.MeshBasicMaterial({ color: 0xffe14d, transparent: true, opacity: Math.random() * 0.6 + 0.2 }));
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.25), new THREE.MeshBasicMaterial({ color: 0x39ff88, transparent: true, opacity: Math.random() * 0.6 + 0.2 }));
         w.position.set(0, y - h / 2, 1.61); t.add(w);
       }
       if (a.dropped_requests > 0) {
@@ -47,7 +46,7 @@ export default function Skyline3D({ profile }: { profile: ProfileResult }) {
         beam.position.set(x, h + 15, 0); beam.userData.spin = true; scene.add(beam);
       }
     });
-    const title = sign(profile.decision.toUpperCase(), profile.winner_mode ? `winner: ${profile.winner_mode}` : "no winner yet · keep the control", profile.decision === "winner" ? "#9dffb0" : "#ffb03b");
+    const title = sign(profile.decision.toUpperCase(), profile.winner_mode ? `winner: ${profile.winner_mode}` : "no variant proven · the control stands", profile.decision === "winner" ? "#9dffb0" : "#ffb03b");
     title.position.set(0, 18, -6); title.scale.set(8, 2.5, 1); scene.add(title);
 
     const ray = new THREE.Raycaster();
