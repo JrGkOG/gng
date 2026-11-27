@@ -300,7 +300,7 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
         <Stat label="unobserved · outcome unknown" value={unobserved} warn={unobserved > 0} />
         <Stat label="missions fought" value={runs.length} />
       </div>
-      {synthetic > 0 && <p className="mono small"><span className="tag">synthetic</span> {synthetic} of {runs.length} runs are synthetic fixtures, not measured rollouts; the counts above include them.</p>}
+      {synthetic > 0 && <p className="mono small synth-note"><span className="tag">synthetic</span> {synthetic} of {runs.length} runs are synthetic fixtures, not measured rollouts; the counts above include them.</p>}
       <Snap target=".hero h1" />
     </header>
   );
@@ -339,7 +339,7 @@ function useScrollReveal() {
 }
 
 const Letters = ({ text }: { text: string }) => (
-  <>{[...text].map((c, i) => <span key={i} className="letter" style={{ animationDelay: `${i * 45}ms` }}>{c}</span>)}</>
+  <>{[...text].map((c, i) => <span key={i} className="letter" style={{ animationDelay: `${i * 45}ms` }}>{c === " " ? "\u00a0" : c}</span>)}</>
 );
 
 function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onPick: () => void; i: number }) {
