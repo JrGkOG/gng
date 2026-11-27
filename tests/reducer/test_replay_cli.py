@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import copy
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
 
+from doom import cli as doom_cli
 from reducer import replay_cli
 from reducer.runner_bridge import build_reproducible_failing_recipe, local_http_replay_callable
 from runner.evidence import RequestObservation, RequestOutcome
@@ -50,15 +52,37 @@ def _write_recipe(tmp_path: Path, doc: dict[str, Any], name: str = "recipe.yaml"
     return path
 
 
-def _ok_context(_context: str, _kubeconfig: str | None) -> None:
-    return None
+def _make_kubeconfig_yaml(context: str, server: str) -> str:
+    return yaml.safe_dump(
+        {
+            "apiVersion": "v1",
+            "kind": "Config",
+            "current-context": context,
+            "clusters": [{"name": context, "cluster": {"server": server}}],
+            "contexts": [{"name": context, "context": {"cluster": context, "user": context}}],
+            "users": [{"name": context, "user": {}}],
+        },
+        sort_keys=False,
+    )
 
 
 def _ok_digest(_image: str) -> str:
     return REAL_DIGEST
 
 
-def _fake_evidence(recipe: dict[str, Any], *, drop_ids: set[str] | None = None, with_rollout: bool = False) -> RehearsalEvidence:
+def _fake_kind_config_provider(tmp_path: Path, server: str = "https://127.0.0.1:6443"):
+    @contextmanager
+    def _provider(context: str):
+        cfg = tmp_path / f"verified-{context}.kubeconfig"
+        cfg.write_text(_make_kubeconfig_yaml(context, server), encoding="utf-8")
+        yield cfg
+
+    return _provider
+
+
+def _fake_evidence(
+    recipe: dict[str, Any], *, drop_ids: set[str] | None = None, with_rollout: bool = False
+) -> RehearsalEvidence:
     drop_ids = drop_ids or set()
     rows = []
     for req in recipe["requests"]:
@@ -88,18 +112,20 @@ def _fake_evidence(recipe: dict[str, Any], *, drop_ids: set[str] | None = None, 
 
 def _run_cli(
     argv: list[str],
+    tmp_path: Path,
     *,
     replay_factory=None,
     inspect_image_digest=_ok_digest,
-    verify_kube_context=_ok_context,
+    kind_config_provider=None,
 ) -> int:
     parser = replay_cli.build_parser()
     args = parser.parse_args(argv)
+    provider = kind_config_provider or _fake_kind_config_provider(tmp_path)
     return replay_cli.run_command(
         args,
         replay_factory=replay_factory,
         inspect_image_digest=inspect_image_digest,
-        verify_kube_context=verify_kube_context,
+        kind_config_provider=provider,
     )
 
 
@@ -157,112 +183,210 @@ def test_stamp_recipe_cli_preserves_provenance_and_passes_load_recipe(tmp_path: 
 
 
 # ---------------------------------------------------------------------------
-# 2. Pre-flight validation rejects invalid/mismatched inputs BEFORE cluster work
+# 2. Local-kind target verification (PR #28 review blocking fix)
+# ---------------------------------------------------------------------------
+
+
+def test_rejects_synthetic_remote_kubeconfig_with_kind_prefix(tmp_path: Path, capsys):
+    """Exact PR #28 review repro: `kind-prod` -> `https://prod.example.invalid:6443` must fail closed."""
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    fake_kc = tmp_path / "remote.kubeconfig"
+    fake_kc.write_text(
+        _make_kubeconfig_yaml("kind-prod", "https://prod.example.invalid:6443"),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    called = False
+
+    def _forbid(_req, _kc):
+        nonlocal called
+        called = True
+        raise AssertionError("cluster replay must never be invoked for non-local cluster")
+
+    # Use the real `runner.kind_service.local_kind_config` with mocked `kind get clusters`.
+    with patch("runner.kind_service.subprocess.run") as run_mock:
+        run_mock.return_value = subprocess.CompletedProcess([], 0, stdout="dr-doom\n")
+        parser = replay_cli.build_parser()
+        args = parser.parse_args(
+            [
+                str(recipe_file),
+                "--context",
+                "kind-prod",
+                "--kubeconfig",
+                str(fake_kc),
+                "--image",
+                "dr-doom-sample:local",
+                "--output-dir",
+                str(out_dir),
+            ]
+        )
+        code = replay_cli.run_command(
+            args,
+            replay_factory=_forbid,
+            inspect_image_digest=_ok_digest,
+        )
+
+    err = capsys.readouterr().err
+    assert code == replay_cli.EXIT_INVALID_INPUT
+    assert not called
+    assert "not registered locally" in err
+    assert not (out_dir / "replay-report.json").exists()
+    run_mock.assert_called_once()
+    assert run_mock.call_args.args[0] == ("kind", "get", "clusters")
+
+
+@pytest.mark.parametrize(
+    "server_url",
+    [
+        "https://prod.example.invalid:6443",
+        "https://10.0.0.5:6443",
+        "http://127.0.0.1:6443",
+    ],
+)
+def test_rejects_kind_kubeconfig_with_non_loopback_endpoint(tmp_path: Path, capsys, server_url: str):
+    """Even if `kind get clusters` lists the cluster, a non-HTTPS or non-loopback server URL is rejected."""
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    out_dir = tmp_path / "out"
+    called = False
+
+    def _forbid(_req, _kc):
+        nonlocal called
+        called = True
+        raise AssertionError("must not run against non-loopback endpoint")
+
+    def _fake_subprocess(cmd, **_kwargs):
+        if cmd == ("kind", "get", "clusters"):
+            return subprocess.CompletedProcess(cmd, 0, stdout="dr-doom\n")
+        if cmd == ("kind", "get", "kubeconfig", "--name", "dr-doom"):
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=_make_kubeconfig_yaml("kind-dr-doom", server_url)
+            )
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    with patch("runner.kind_service.subprocess.run", side_effect=_fake_subprocess):
+        parser = replay_cli.build_parser()
+        args = parser.parse_args(
+            [
+                str(recipe_file),
+                "--context",
+                "kind-dr-doom",
+                "--image",
+                "dr-doom-sample:local",
+                "--output-dir",
+                str(out_dir),
+            ]
+        )
+        code = replay_cli.run_command(
+            args,
+            replay_factory=_forbid,
+            inspect_image_digest=_ok_digest,
+        )
+
+    err = capsys.readouterr().err
+    assert code == replay_cli.EXIT_INVALID_INPUT
+    assert not called
+    assert "doom replay: error:" in err
+
+
+def test_rejects_tampered_explicit_kubeconfig_even_for_registered_kind_cluster(tmp_path: Path, capsys):
+    """If `--kubeconfig` redirects a registered kind context to a remote server, reject before cluster work."""
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    tampered_kc = tmp_path / "tampered.kubeconfig"
+    tampered_kc.write_text(
+        _make_kubeconfig_yaml("kind-dr-doom", "https://prod.example.invalid:6443"),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    called = False
+
+    def _forbid(_req, _kc):
+        nonlocal called
+        called = True
+        raise AssertionError("must not run when explicit kubeconfig is tampered")
+
+    code = _run_cli(
+        [
+            str(recipe_file),
+            "--context",
+            "kind-dr-doom",
+            "--kubeconfig",
+            str(tampered_kc),
+            "--image",
+            "dr-doom-sample:local",
+            "--output-dir",
+            str(out_dir),
+        ],
+        tmp_path,
+        replay_factory=_forbid,
+    )
+    err = capsys.readouterr().err
+    assert code == replay_cli.EXIT_INVALID_INPUT
+    assert not called
+    assert "non-local endpoint" in err
+
+
+def test_accepts_explicit_kubeconfig_matching_verified_local_kind_loopback(tmp_path: Path):
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    matching_kc = tmp_path / "matching.kubeconfig"
+    matching_kc.write_text(
+        _make_kubeconfig_yaml("kind-dr-doom", "https://127.0.0.1:6443"),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    received_kc: list[Path] = []
+
+    def _factory(_req, verified_kc: Path):
+        received_kc.append(verified_kc)
+
+        async def _pass(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
+            return ReplayResult(
+                ReplayVerdict.PASS,
+                "all_requests_completed",
+                _fake_evidence(rdoc),
+                _fake_evidence(rdoc, with_rollout=True),
+            )
+
+        return _pass
+
+    code = _run_cli(
+        [
+            str(recipe_file),
+            "--context",
+            "kind-dr-doom",
+            "--kubeconfig",
+            str(matching_kc),
+            "--image",
+            "dr-doom-sample:local",
+            "--output-dir",
+            str(out_dir),
+        ],
+        tmp_path,
+        replay_factory=_factory,
+    )
+    assert code == 0
+    # Uses the verified private kubeconfig built by local_kind_config, never the untrusted path.
+    assert len(received_kc) == 1
+    assert received_kc[0] != matching_kc
+
+
+# ---------------------------------------------------------------------------
+# 3. Pre-flight validation & OSError handling BEFORE cluster work
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "label,mutator,context,digest_fn,ctx_fn,extra_args,expected_err",
+    "label,mutator,context,digest_fn,extra_args,expected_err",
     [
-        (
-            "non_kind_context",
-            lambda d: d,
-            "prod-cluster",
-            _ok_digest,
-            _ok_context,
-            [],
-            "kind-",
-        ),
-        (
-            "empty_kind_suffix",
-            lambda d: d,
-            "kind-",
-            _ok_digest,
-            _ok_context,
-            [],
-            "kind-",
-        ),
-        (
-            "missing_kube_context",
-            lambda d: d,
-            "kind-missing",
-            _ok_digest,
-            lambda c, _k: (_ for _ in ()).throw(ValueError(f"kubeconfig context {c!r} not found")),
-            [],
-            "not found",
-        ),
-        (
-            "wrong_schema_version",
-            lambda d: d | {"schema_version": 2},
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            [],
-            "unsupported replay recipe version",
-        ),
-        (
-            "unsupported_predicate",
-            lambda d: d | {"failure_predicate": "p99_latency"},
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            [],
-            "unsupported replay failure predicate",
-        ),
-        (
-            "synthetic_recipe_rejected",
-            lambda d: d | {"synthetic": True},
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            [],
-            "non-synthetic",
-        ),
-        (
-            "image_digest_mismatch",
-            lambda d: d,
-            "kind-dr-doom",
-            lambda _img: OTHER_DIGEST,
-            _ok_context,
-            [],
-            "digest mismatch",
-        ),
-        (
-            "same_repair_mode",
-            lambda d: d,
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            ["--repair-mode", "prestop_sleep"],
-            "must differ",
-        ),
-        (
-            "repair_mode_wrong_attempts",
-            lambda d: d,
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            ["--repair-mode", "sleep_then_drain", "--attempts", "2"],
-            "requires 3",
-        ),
-        (
-            "invalid_attempts_zero",
-            lambda d: d,
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            ["--attempts", "0"],
-            "positive integer",
-        ),
-        (
-            "deadline_above_20min_cap",
-            lambda d: d,
-            "kind-dr-doom",
-            _ok_digest,
-            _ok_context,
-            ["--reduce", "--reduce-deadline-seconds", "1500"],
-            "reduce-deadline-seconds",
-        ),
+        ("non_kind_context", lambda d: d, "prod-cluster", _ok_digest, [], "kind-"),
+        ("empty_kind_suffix", lambda d: d, "kind-", _ok_digest, [], "kind-"),
+        ("wrong_schema_version", lambda d: d | {"schema_version": 2}, "kind-dr-doom", _ok_digest, [], "unsupported replay recipe version"),
+        ("unsupported_predicate", lambda d: d | {"failure_predicate": "p99_latency"}, "kind-dr-doom", _ok_digest, [], "unsupported replay failure predicate"),
+        ("synthetic_recipe_rejected", lambda d: d | {"synthetic": True}, "kind-dr-doom", _ok_digest, [], "non-synthetic"),
+        ("image_digest_mismatch", lambda d: d, "kind-dr-doom", lambda _img: OTHER_DIGEST, [], "digest mismatch"),
+        ("same_repair_mode", lambda d: d, "kind-dr-doom", _ok_digest, ["--repair-mode", "prestop_sleep"], "must differ"),
+        ("repair_mode_wrong_attempts", lambda d: d, "kind-dr-doom", _ok_digest, ["--repair-mode", "sleep_then_drain", "--attempts", "2"], "requires 3"),
+        ("invalid_attempts_zero", lambda d: d, "kind-dr-doom", _ok_digest, ["--attempts", "0"], "positive integer"),
+        ("deadline_above_20min_cap", lambda d: d, "kind-dr-doom", _ok_digest, ["--reduce", "--reduce-deadline-seconds", "1500"], "reduce-deadline-seconds"),
     ],
 )
 def test_preflight_validation_rejects_before_cluster_work(
@@ -272,7 +396,6 @@ def test_preflight_validation_rejects_before_cluster_work(
     mutator,
     context: str,
     digest_fn,
-    ctx_fn,
     extra_args: list[str],
     expected_err: str,
 ):
@@ -281,16 +404,16 @@ def test_preflight_validation_rejects_before_cluster_work(
     out_dir = tmp_path / "out"
     called = False
 
-    def _forbid_cluster(_req):
+    def _forbid_cluster(_req, _kc):
         nonlocal called
         called = True
         raise AssertionError("cluster replay must never be invoked on invalid inputs")
 
     code = _run_cli(
         [str(recipe_file), "--context", context, "--image", "dr-doom-sample:local", "--output-dir", str(out_dir), *extra_args],
+        tmp_path,
         replay_factory=_forbid_cluster,
         inspect_image_digest=digest_fn,
-        verify_kube_context=ctx_fn,
     )
     err = capsys.readouterr().err
     assert code == replay_cli.EXIT_INVALID_INPUT
@@ -299,16 +422,62 @@ def test_preflight_validation_rejects_before_cluster_work(
     assert not (out_dir / "replay-report.json").exists()
 
 
+def test_repair_mode_disallows_demo_only_none(tmp_path: Path, capsys):
+    """Deepak review LOW #2: `none` is demo-only and cannot be selected as `--repair-mode`."""
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    parser = replay_cli.build_parser()
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(
+            [
+                str(recipe_file),
+                "--context",
+                "kind-dr-doom",
+                "--image",
+                "dr-doom-sample:local",
+                "--output-dir",
+                str(tmp_path / "out"),
+                "--repair-mode",
+                "none",
+            ]
+        )
+    assert exc_info.value.code == 2
+    assert "invalid choice: 'none'" in capsys.readouterr().err
+
+
+def test_output_dir_oserror_exits_cleanly_with_code_2(tmp_path: Path, capsys):
+    """Deepak review LOW #3: OSError creating --output-dir prints clean error and exits 2."""
+    recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
+    # A regular file blocking output_dir creation triggers FileExistsError / OSError.
+    blocking_file = tmp_path / "not-a-dir"
+    blocking_file.write_text("file", encoding="utf-8")
+
+    def _factory(_req, _kc):
+        async def _pass(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
+            return ReplayResult(ReplayVerdict.PASS, "ok", _fake_evidence(rdoc), _fake_evidence(rdoc, with_rollout=True))
+
+        return _pass
+
+    code = _run_cli(
+        [str(recipe_file), "--context", "kind-dr-doom", "--image", "dr-doom-sample:local", "--output-dir", str(blocking_file)],
+        tmp_path,
+        replay_factory=_factory,
+    )
+    err = capsys.readouterr().err
+    assert code == replay_cli.EXIT_INVALID_INPUT
+    assert "doom replay: error:" in err
+
+
 def test_missing_recipe_file_rejected_before_cluster_work(tmp_path: Path, capsys):
     called = False
 
-    def _forbid(_req):
+    def _forbid(_req, _kc):
         nonlocal called
         called = True
         raise AssertionError("should not invoke cluster")
 
     code = _run_cli(
         [str(tmp_path / "nope.yaml"), "--context", "kind-dr-doom", "--image", "dr-doom-sample:local", "--output-dir", str(tmp_path / "out")],
+        tmp_path,
         replay_factory=_forbid,
     )
     assert code == replay_cli.EXIT_INVALID_INPUT
@@ -317,7 +486,7 @@ def test_missing_recipe_file_rejected_before_cluster_work(tmp_path: Path, capsys
 
 
 # ---------------------------------------------------------------------------
-# 3. Single / multi-attempt replay verdicts (PASS / FAIL / INCONCLUSIVE) & JSON/YAML
+# 4. Single / multi-attempt replay verdicts (PASS / FAIL / INCONCLUSIVE) & JSON/YAML
 # ---------------------------------------------------------------------------
 
 
@@ -343,7 +512,7 @@ def test_single_replay_verdicts_and_provenance_preserved(
     out_dir = tmp_path / "out"
     seen_namespaces: list[str] = []
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _replay(rdoc: dict[str, Any], namespace: str) -> ReplayResult:
             seen_namespaces.append(namespace)
             baseline = _fake_evidence(rdoc, drop_ids={"req-0002"} if reason == "baseline_invalid" else set())
@@ -362,6 +531,7 @@ def test_single_replay_verdicts_and_provenance_preserved(
 
     code = _run_cli(
         [str(recipe_file), "--context", "kind-dr-doom", "--image", "dr-doom-sample:local", "--output-dir", str(out_dir), "--json"],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == expected_exit
@@ -386,7 +556,7 @@ def test_runtime_exception_becomes_inconclusive_exit_2_with_report(tmp_path: Pat
     recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
     out_dir = tmp_path / "out"
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _boom(_doc: dict[str, Any], _ns: str) -> ReplayResult:
             raise RuntimeError("apiserver unreachable")
 
@@ -394,6 +564,7 @@ def test_runtime_exception_becomes_inconclusive_exit_2_with_report(tmp_path: Pat
 
     code = _run_cli(
         [str(recipe_file), "--context", "kind-dr-doom", "--image", "dr-doom-sample:local", "--output-dir", str(out_dir)],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == 2
@@ -403,17 +574,17 @@ def test_runtime_exception_becomes_inconclusive_exit_2_with_report(tmp_path: Pat
 
 
 # ---------------------------------------------------------------------------
-# 4. Repair comparison mode (`--repair-mode`): 3x3 red-to-green contract
+# 5. Repair comparison mode (`--repair-mode`): strict 3x3 & trace-order pin
 # ---------------------------------------------------------------------------
 
 
-def test_repair_mode_verified_repair_3x3_holds_workload_fixed(tmp_path: Path):
+def test_repair_mode_verified_repair_3x3_holds_workload_fixed_and_pins_trace_order(tmp_path: Path):
     doc = _make_recorded_recipe_dict()
     recipe_file = _write_recipe(tmp_path, doc)
     out_dir = tmp_path / "out"
     seen: list[tuple[dict[str, Any], str]] = []
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _replay(rdoc: dict[str, Any], namespace: str) -> ReplayResult:
             seen.append((copy.deepcopy(rdoc), namespace))
             if rdoc["shutdown_mode"] == "prestop_sleep":
@@ -444,13 +615,15 @@ def test_repair_mode_verified_repair_3x3_holds_workload_fixed(tmp_path: Path):
             "--repair-mode",
             "sleep_then_drain",
         ],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == 0
     assert len(seen) == 6
     assert len({ns for _, ns in seen}) == 6
     assert all(ns.startswith("reduce-") for _, ns in seen)
-    # Workload and client_settings held strictly fixed across all 6 attempts.
+    # Pin sequential order assumed by _run_repair_with_trace (Deepak review): 3 losing then 3 repair.
+    assert [rdoc["shutdown_mode"] for rdoc, _ in seen] == ["prestop_sleep"] * 3 + ["sleep_then_drain"] * 3
     for rdoc, _ in seen:
         assert rdoc["requests"] == doc["requests"]
         assert rdoc["client_settings"] == doc["client_settings"]
@@ -463,6 +636,8 @@ def test_repair_mode_verified_repair_3x3_holds_workload_fixed(tmp_path: Path):
     assert report["repair"]["repair_mode"] == "sleep_then_drain"
     assert [r["verdict"] for r in report["repair"]["losing"]] == ["FAIL", "FAIL", "FAIL"]
     assert [r["verdict"] for r in report["repair"]["repair"]] == ["PASS", "PASS", "PASS"]
+    assert [r["namespace"] for r in report["repair"]["losing"]] == [ns for _, ns in seen[:3]]
+    assert [r["namespace"] for r in report["repair"]["repair"]] == [ns for _, ns in seen[3:]]
     assert all(r["baseline"] is not None and r["rollout"] is not None for r in report["repair"]["losing"])
     assert all(r["baseline"] is not None and r["rollout"] is not None for r in report["repair"]["repair"])
     assert report["recipe"]["provenance"]["reduction"]["reduced"] is True
@@ -473,7 +648,7 @@ def test_repair_mode_partial_failure_is_not_verified_exit_1(tmp_path: Path):
     out_dir = tmp_path / "out"
     losing_call = 0
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _replay(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
             nonlocal losing_call
             if rdoc["shutdown_mode"] == "prestop_sleep":
@@ -496,6 +671,7 @@ def test_repair_mode_partial_failure_is_not_verified_exit_1(tmp_path: Path):
             "--repair-mode",
             "sleep_then_drain",
         ],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == 1
@@ -507,7 +683,7 @@ def test_repair_mode_inconclusive_never_marked_verified_exit_2(tmp_path: Path):
     recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
     out_dir = tmp_path / "out"
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _replay(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
             if rdoc["shutdown_mode"] == "sleep_then_drain":
                 return ReplayResult(ReplayVerdict.INCONCLUSIVE, "baseline_invalid", _fake_evidence(rdoc), None)
@@ -527,6 +703,7 @@ def test_repair_mode_inconclusive_never_marked_verified_exit_2(tmp_path: Path):
             "--repair-mode",
             "sleep_then_drain",
         ],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == 2
@@ -535,7 +712,7 @@ def test_repair_mode_inconclusive_never_marked_verified_exit_2(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# 5. Explicit `--reduce` option + zero-mock local-HTTP end-to-end integration
+# 6. Explicit `--reduce` option + zero-mock local-HTTP end-to-end integration
 # ---------------------------------------------------------------------------
 
 
@@ -544,7 +721,7 @@ def test_reduce_and_repair_short_circuits_on_inconclusive_baseline(tmp_path: Pat
     out_dir = tmp_path / "out"
     calls = 0
 
-    def _factory(_req):
+    def _factory(_req, _kc):
         async def _inconclusive(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
             nonlocal calls
             calls += 1
@@ -565,6 +742,7 @@ def test_reduce_and_repair_short_circuits_on_inconclusive_baseline(tmp_path: Pat
             "--repair-mode",
             "sleep_then_drain",
         ],
+        tmp_path,
         replay_factory=_factory,
     )
     assert code == 2
@@ -597,7 +775,8 @@ def test_zero_mock_local_http_reduce_and_repair_cli_workflow(tmp_path: Path, mon
             "--repair-mode",
             "sleep_then_drain",
         ],
-        replay_factory=lambda _req: local_http_replay_callable(time_scale=0.015),
+        tmp_path,
+        replay_factory=lambda _req, _kc: local_http_replay_callable(time_scale=0.015),
     )
     assert code == 0
 
@@ -622,20 +801,43 @@ def test_zero_mock_local_http_reduce_and_repair_cli_workflow(tmp_path: Path, mon
 
 
 # ---------------------------------------------------------------------------
-# 6. Shared `doom` dispatcher contract (matching #21/#22/#23)
+# 7. Real shared `doom` CLI dispatcher integration (#21/#22)
 # ---------------------------------------------------------------------------
 
 
-def test_shared_doom_dispatcher_add_arguments_and_run_command(tmp_path: Path):
-    """Simulate Jayaram's top-level `doom` argparse dispatcher registering `replay`."""
-    parent = argparse.ArgumentParser(prog="doom")
-    subparsers = parent.add_subparsers(dest="command", required=True)
-    replay_parser = subparsers.add_parser(replay_cli.COMMAND_NAME, help=replay_cli.COMMAND_HELP)
-    replay_cli.add_arguments(replay_parser)
+def test_real_shared_doom_dispatcher_help_and_dispatch(tmp_path: Path, capsys, monkeypatch):
+    """Verify `doom replay` plugs directly into `doom.cli.main` from #29."""
+    with pytest.raises(SystemExit) as exc_info:
+        doom_cli.main(["replay", "--help"])
+    assert exc_info.value.code == 0
+    assert "--repair-mode" in capsys.readouterr().out
 
     recipe_file = _write_recipe(tmp_path, _make_recorded_recipe_dict())
     out_dir = tmp_path / "dispatch-out"
-    args = parent.parse_args(
+
+    orig_run = replay_cli.run_command
+
+    def _patched_run(args: argparse.Namespace) -> int:
+        def _factory(_req, _kc):
+            async def _pass(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
+                return ReplayResult(
+                    ReplayVerdict.PASS,
+                    "all_requests_completed",
+                    _fake_evidence(rdoc),
+                    _fake_evidence(rdoc, with_rollout=True),
+                )
+
+            return _pass
+
+        return orig_run(
+            args,
+            replay_factory=_factory,
+            inspect_image_digest=_ok_digest,
+            kind_config_provider=_fake_kind_config_provider(tmp_path),
+        )
+
+    monkeypatch.setattr(replay_cli, "run_command", _patched_run)
+    exit_code = doom_cli.main(
         [
             "replay",
             str(recipe_file),
@@ -646,25 +848,6 @@ def test_shared_doom_dispatcher_add_arguments_and_run_command(tmp_path: Path):
             "--output-dir",
             str(out_dir),
         ]
-    )
-    assert args.command == "replay"
-
-    def _factory(_req):
-        async def _pass(rdoc: dict[str, Any], _ns: str) -> ReplayResult:
-            return ReplayResult(
-                ReplayVerdict.PASS,
-                "all_requests_completed",
-                _fake_evidence(rdoc),
-                _fake_evidence(rdoc, with_rollout=True),
-            )
-
-        return _pass
-
-    exit_code = replay_cli.run_command(
-        args,
-        replay_factory=_factory,
-        inspect_image_digest=_ok_digest,
-        verify_kube_context=_ok_context,
     )
     assert exit_code == 0
     assert (out_dir / "replay-report.json").is_file()

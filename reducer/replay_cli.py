@@ -8,7 +8,7 @@ Shared CLI dispatcher contract (matches `runner.rehearse_cli` for #21/#22):
 - `run_command(args: argparse.Namespace) -> int`
 
 Standalone invocation:
-    python -m reducer.replay_cli <recipe.yaml|json> \\
+    python -m doom replay <recipe.yaml|json> \\
         --context kind-dr-doom \\
         --image dr-doom-sample:local \\
         --output-dir artifacts/replay \\
@@ -20,12 +20,15 @@ Process exit codes:
 - 1: Replay FAIL (`request_dropped` reproduced), repair `repair_not_verified`,
      or `--reduce` could not reconfirm the original failure.
 - 2: INCONCLUSIVE (broken baseline, missing essential evidence, timeout/runtime error)
-     or pre-flight input/validation/digest/context rejection before any cluster work.
+     or pre-flight input/validation/digest/context/output-dir rejection before cluster work.
 
 Security & scope invariants:
 - Uses NO Flagsmith credentials (never reads `.env` or injects cluster Secrets).
+- Verifies the target against a locally registered `kind` cluster via
+  `runner.kind_service.local_kind_config` (`kind get clusters`, `kind get kubeconfig`,
+  HTTPS on loopback) BEFORE any cluster work — rejecting synthetic or remote kubeconfigs.
 - Validates recipe schema version (1), predicate (`request_dropped`), non-synthetic flag,
-  explicit `kind-*` kubeconfig context, and local Docker image digest BEFORE cluster work.
+  and local Docker image digest BEFORE cluster work.
 - Allocates and cleans up only its own fresh UID-guarded `reduce-*` namespaces.
 """
 
@@ -33,17 +36,21 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import AbstractContextManager
 import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from typing import Any, Awaitable, Callable, Mapping, Sequence
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import yaml
@@ -51,6 +58,7 @@ import yaml
 from reducer.engine import BoundedReducer, DEFAULT_DEADLINE_SECONDS
 from reducer.models import StoppingReason, _jsonable
 from reducer.runner_bridge import kind_replay_callable
+from runner.kind_service import local_kind_config
 from runner.offline_repair import RepairReport, compare_repair
 from runner.replay import ReplayRecipe, ReplayResult, ReplayVerdict, load_recipe
 
@@ -62,7 +70,11 @@ EXIT_FAIL = 1
 EXIT_INCONCLUSIVE = 2
 EXIT_INVALID_INPUT = 2
 
-VALID_SHUTDOWN_MODES = ("none", "prestop_sleep", "sleep_then_drain", "drain_then_exit")
+# Repair targets exclude demo-only `none` (never scored per C06 §1); recipes whose losing
+# mode is `none` remain valid inputs.
+REPAIR_SHUTDOWN_MODES = ("prestop_sleep", "sleep_then_drain", "drain_then_exit")
+
+_KIND_CONTEXT_RE = re.compile(r"kind-[a-z0-9][a-z0-9-]*")
 
 _CORE_RECIPE_KEYS = frozenset(
     {
@@ -84,7 +96,7 @@ _CORE_RECIPE_KEYS = frozenset(
 
 ReplayCallable = Callable[[dict[str, Any], str], Awaitable[ReplayResult]]
 ImageDigestInspector = Callable[[str], str]
-KubeContextChecker = Callable[[str, str | None], None]
+KindConfigProvider = Callable[[str], AbstractContextManager[Path]]
 
 
 def _utc_now() -> str:
@@ -160,28 +172,65 @@ def default_inspect_image_digest(image: str) -> str:
     return output
 
 
-def default_verify_kube_context(context: str, kubeconfig: str | None) -> None:
-    """Verify the explicit local `kind-*` context exists in the kubeconfig."""
+def _is_https_loopback(server_url: str) -> bool:
+    parsed = urlsplit(server_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    if parsed.hostname == "localhost":
+        return True
     try:
-        from kubernetes import config as k8s_config
-        from kubernetes.config.config_exception import ConfigException
-    except ImportError as exc:
-        raise ValueError("kubernetes Python client is required to verify kubeconfig context") from exc
+        return ipaddress.ip_address(parsed.hostname).is_loopback
+    except ValueError:
+        return False
 
+
+def _context_server_url(kubeconfig_path: Path, context: str) -> str:
+    """Extract the API server URL for `context` from a kubeconfig file."""
+    if not kubeconfig_path.is_file():
+        raise ValueError(f"kubeconfig file not found: {kubeconfig_path}")
     try:
-        contexts, _ = k8s_config.list_kube_config_contexts(config_file=kubeconfig)
-    except (ConfigException, OSError) as exc:
-        raise ValueError(f"could not load kubeconfig contexts: {exc}") from exc
+        doc = yaml.safe_load(kubeconfig_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"could not read kubeconfig {kubeconfig_path}: {exc}") from exc
+    if not isinstance(doc, Mapping):
+        raise ValueError(f"kubeconfig {kubeconfig_path} must be a YAML mapping")
 
-    names = {
-        entry.get("name")
-        for entry in (contexts or [])
-        if isinstance(entry, Mapping) and entry.get("name")
-    }
-    if context not in names:
-        available = ", ".join(sorted(n for n in names if str(n).startswith("kind-"))) or "none"
+    cluster_name = None
+    for entry in doc.get("contexts") or []:
+        if isinstance(entry, Mapping) and entry.get("name") == context:
+            ctx_obj = entry.get("context")
+            if isinstance(ctx_obj, Mapping):
+                cluster_name = ctx_obj.get("cluster")
+            break
+    if not cluster_name:
+        raise ValueError(f"kubeconfig {kubeconfig_path} does not define context {context!r}")
+
+    for entry in doc.get("clusters") or []:
+        if isinstance(entry, Mapping) and entry.get("name") == cluster_name:
+            cluster_obj = entry.get("cluster")
+            if isinstance(cluster_obj, Mapping) and isinstance(cluster_obj.get("server"), str):
+                return cluster_obj["server"]
+    raise ValueError(
+        f"kubeconfig {kubeconfig_path} context {context!r} references missing cluster {cluster_name!r}"
+    )
+
+
+def verify_explicit_kubeconfig_matches_local_kind(
+    explicit_kubeconfig: str | Path,
+    context: str,
+    verified_kind_kubeconfig: Path,
+) -> None:
+    """If `--kubeconfig` was supplied explicitly, reject any remote or mismatched endpoint."""
+    supplied_server = _context_server_url(Path(explicit_kubeconfig), context)
+    if not _is_https_loopback(supplied_server):
         raise ValueError(
-            f"kubeconfig context {context!r} not found (available kind contexts: {available})"
+            f"supplied --kubeconfig context {context!r} points to a non-local endpoint; "
+            "the kind API endpoint must be HTTPS on loopback"
+        )
+    expected_server = _context_server_url(verified_kind_kubeconfig, context)
+    if supplied_server.rstrip("/") != expected_server.rstrip("/"):
+        raise ValueError(
+            f"supplied --kubeconfig context {context!r} endpoint does not match local kind cluster {context!r}"
         )
 
 
@@ -216,13 +265,12 @@ def validate_replay_inputs(
     reduce_enabled: bool = False,
     reduce_deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
     inspect_image_digest: ImageDigestInspector = default_inspect_image_digest,
-    verify_kube_context: KubeContextChecker = default_verify_kube_context,
 ) -> ValidatedReplayRequest:
-    """Validate all inputs, recipe schema, context, and local image digest BEFORE cluster work."""
+    """Validate all non-cluster inputs, recipe schema, and local image digest BEFORE cluster work."""
     ctx = (context or "").strip()
-    if not ctx or any(ch.isspace() for ch in ctx) or not ctx.startswith("kind-") or len(ctx) <= len("kind-"):
+    if not _KIND_CONTEXT_RE.fullmatch(ctx):
         raise ValueError(
-            f"--context must be an explicit local kind context starting with 'kind-' (got {context!r})"
+            f"--context must be an explicit local kind context matching 'kind-<cluster>' (got {context!r})"
         )
 
     img = (image or "").strip()
@@ -253,9 +301,9 @@ def validate_replay_inputs(
         )
 
     if repair_mode is not None:
-        if repair_mode not in VALID_SHUTDOWN_MODES:
+        if repair_mode not in REPAIR_SHUTDOWN_MODES:
             raise ValueError(
-                f"--repair-mode must be one of {', '.join(VALID_SHUTDOWN_MODES)}, got {repair_mode!r}"
+                f"--repair-mode must be one of {', '.join(REPAIR_SHUTDOWN_MODES)}, got {repair_mode!r}"
             )
         if repair_mode == recipe.shutdown_mode:
             raise ValueError(
@@ -264,8 +312,6 @@ def validate_replay_inputs(
             )
         # Ensure the repaired document also passes B's strict recipe validator before touching kind.
         load_recipe(document | {"shutdown_mode": repair_mode})
-
-    verify_kube_context(ctx, kubeconfig)
 
     actual_digest = inspect_image_digest(img)
     if actual_digest != recipe.image_digest:
@@ -415,6 +461,30 @@ async def _run_repair_with_trace(
     return report, verdict, losing_rows, repair_rows
 
 
+async def _repair_outcome(
+    document: Mapping[str, Any],
+    repair_mode: str,
+    run_replay: ReplayCallable,
+) -> tuple[dict[str, Any], str, int]:
+    """Run 3x3 repair comparison and return `(repair_section, verdict, exit_code)`."""
+    repair_report, strict_verdict, losing_rows, repair_rows = await _run_repair_with_trace(
+        document, repair_mode, run_replay
+    )
+    section = {
+        "losing_mode": repair_report.losing_mode,
+        "repair_mode": repair_report.repair_mode,
+        "verdict": strict_verdict,
+        "losing": losing_rows,
+        "repair": repair_rows,
+    }
+    exit_code = {
+        "verified_repair": EXIT_PASS,
+        "repair_not_verified": EXIT_FAIL,
+        "inconclusive": EXIT_INCONCLUSIVE,
+    }[strict_verdict]
+    return section, strict_verdict, exit_code
+
+
 async def execute_replay_workflow(
     request: ValidatedReplayRequest,
     run_replay: ReplayCallable,
@@ -439,11 +509,9 @@ async def execute_replay_workflow(
         _atomic_write_text(reduced_yaml_path, reduction_report.render_recipe_yaml())
 
         exported_doc = copy.deepcopy(reduction_report.exported_recipe)
-        # Preserve any non-reduction provenance keys from the original document.
         for key, value in request.provenance.items():
             if key not in exported_doc:
                 exported_doc[key] = copy.deepcopy(value)
-        # Ensure the exported recipe reloads cleanly through B's validator.
         load_recipe(exported_doc)
         active_document = exported_doc
 
@@ -465,58 +533,25 @@ async def execute_replay_workflow(
         if request.repair_mode is None:
             mode_label = "reduce"
             if reduction_report.stopping_reason is StoppingReason.BASELINE_INCONCLUSIVE:
-                verdict = ReplayVerdict.INCONCLUSIVE.value
-                exit_code = EXIT_INCONCLUSIVE
+                verdict, exit_code = ReplayVerdict.INCONCLUSIVE.value, EXIT_INCONCLUSIVE
             elif reduction_report.stopping_reason is StoppingReason.ORIGINAL_NOT_RECONFIRMED:
-                verdict = "original_not_reconfirmed"
-                exit_code = EXIT_FAIL
+                verdict, exit_code = "original_not_reconfirmed", EXIT_FAIL
             else:
-                verdict = "reduced" if reduction_report.reduced else "not_reduced"
-                exit_code = EXIT_PASS
+                verdict, exit_code = ("reduced" if reduction_report.reduced else "not_reduced"), EXIT_PASS
         elif reduction_report.stopping_reason is StoppingReason.BASELINE_INCONCLUSIVE:
-            mode_label = "reduce_and_repair"
-            verdict = "inconclusive"
-            exit_code = EXIT_INCONCLUSIVE
+            mode_label, verdict, exit_code = "reduce_and_repair", "inconclusive", EXIT_INCONCLUSIVE
         elif reduction_report.stopping_reason is StoppingReason.ORIGINAL_NOT_RECONFIRMED:
-            mode_label = "reduce_and_repair"
-            verdict = "repair_not_verified"
-            exit_code = EXIT_FAIL
+            mode_label, verdict, exit_code = "reduce_and_repair", "repair_not_verified", EXIT_FAIL
         else:
             mode_label = "reduce_and_repair"
-            repair_report, strict_verdict, losing_rows, repair_rows = await _run_repair_with_trace(
+            repair_section, verdict, exit_code = await _repair_outcome(
                 active_document, request.repair_mode, run_replay
             )
-            repair_section = {
-                "losing_mode": repair_report.losing_mode,
-                "repair_mode": repair_report.repair_mode,
-                "verdict": strict_verdict,
-                "losing": losing_rows,
-                "repair": repair_rows,
-            }
-            verdict = strict_verdict
-            exit_code = {
-                "verified_repair": EXIT_PASS,
-                "repair_not_verified": EXIT_FAIL,
-                "inconclusive": EXIT_INCONCLUSIVE,
-            }[strict_verdict]
     elif request.repair_mode is not None:
         mode_label = "repair"
-        repair_report, strict_verdict, losing_rows, repair_rows = await _run_repair_with_trace(
+        repair_section, verdict, exit_code = await _repair_outcome(
             active_document, request.repair_mode, run_replay
         )
-        repair_section = {
-            "losing_mode": repair_report.losing_mode,
-            "repair_mode": repair_report.repair_mode,
-            "verdict": strict_verdict,
-            "losing": losing_rows,
-            "repair": repair_rows,
-        }
-        verdict = strict_verdict
-        exit_code = {
-            "verified_repair": EXIT_PASS,
-            "repair_not_verified": EXIT_FAIL,
-            "inconclusive": EXIT_INCONCLUSIVE,
-        }[strict_verdict]
     else:
         mode_label = "replay"
         raw_results: list[ReplayResult] = []
@@ -618,7 +653,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--context",
         required=True,
-        help="Explicit local kind kubeconfig context (must start with 'kind-')",
+        help="Explicit local kind kubeconfig context (must be registered with local `kind`)",
     )
     parser.add_argument(
         "--image",
@@ -635,7 +670,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--kubeconfig",
         default=None,
-        help="Optional explicit kubeconfig path (defaults to standard KUBECONFIG / ~/.kube/config)",
+        help="Optional kubeconfig path; verified to match local kind's HTTPS loopback endpoint",
     )
     parser.add_argument(
         "--attempts",
@@ -645,7 +680,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--repair-mode",
-        choices=list(VALID_SHUTDOWN_MODES),
+        choices=list(REPAIR_SHUTDOWN_MODES),
         default=None,
         help="Enable 3x3 repair comparison holding workload and client settings fixed while changing shutdown_mode",
     )
@@ -671,9 +706,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def run_command(
     args: argparse.Namespace,
     *,
-    replay_factory: Callable[[ValidatedReplayRequest], ReplayCallable] | None = None,
+    replay_factory: Callable[[ValidatedReplayRequest, Path], ReplayCallable] | None = None,
     inspect_image_digest: ImageDigestInspector = default_inspect_image_digest,
-    verify_kube_context: KubeContextChecker = default_verify_kube_context,
+    kind_config_provider: KindConfigProvider = local_kind_config,
 ) -> int:
     """Execute `doom replay` and return the documented process exit code (0, 1, or 2)."""
     try:
@@ -690,22 +725,32 @@ def run_command(
                 getattr(args, "reduce_deadline_seconds", DEFAULT_DEADLINE_SECONDS)
             ),
             inspect_image_digest=inspect_image_digest,
-            verify_kube_context=verify_kube_context,
         )
-    except ValueError as error:
+
+        # Verify target is a locally registered kind cluster with an HTTPS loopback API server
+        # and build a private 0o600 kubeconfig directly from `kind` BEFORE any cluster work.
+        with kind_config_provider(validated.context) as verified_kubeconfig:
+            if validated.kubeconfig is not None:
+                verify_explicit_kubeconfig_matches_local_kind(
+                    validated.kubeconfig,
+                    validated.context,
+                    verified_kubeconfig,
+                )
+
+            if replay_factory is not None:
+                run_replay = replay_factory(validated, verified_kubeconfig)
+            else:
+                run_replay = kind_replay_callable(
+                    image_name=validated.image,
+                    kubeconfig=str(verified_kubeconfig),
+                    context=validated.context,
+                )
+
+            report, exit_code = asyncio.run(execute_replay_workflow(validated, run_replay))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"doom replay: error: {error}", file=sys.stderr)
         return EXIT_INVALID_INPUT
 
-    if replay_factory is not None:
-        run_replay = replay_factory(validated)
-    else:
-        run_replay = kind_replay_callable(
-            image_name=validated.image,
-            kubeconfig=validated.kubeconfig,
-            context=validated.context,
-        )
-
-    report, exit_code = asyncio.run(execute_replay_workflow(validated, run_replay))
     if getattr(args, "json_output", False):
         print(json.dumps(report, indent=2))
     else:

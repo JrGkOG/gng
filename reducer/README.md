@@ -15,12 +15,12 @@ Reproduces a recorded (non-synthetic) YAML or JSON rollout failure recipe agains
 ### Pre-flight Validation (Before Any Cluster Work)
 
 Before creating any Kubernetes namespace or pod, `doom replay` rejects invalid or mismatched inputs with exit code `2`:
-- `--context` must be an explicit local `kind-*` context present in the kubeconfig.
+- `--context` is verified against a locally registered `kind` cluster via `runner.kind_service.local_kind_config` (`kind get clusters`, `kind get kubeconfig`, private `0o600` kubeconfig, HTTPS on loopback). Synthetic or remote kubeconfigs (even with a `kind-*` prefix) are rejected before any cluster call. If `--kubeconfig` is also passed explicitly, it is verified to point to the same HTTPS loopback endpoint.
 - Recipe must parse as a YAML or JSON mapping and pass `runner.replay.load_recipe()` (`schema_version == 1`, `failure_predicate == "request_dropped"`, valid timings, HTTP/1.1 `client_settings`, and request bounds).
 - `synthetic: true` recipes and all-zero synthetic digests are rejected.
 - Local Docker image (`--image`) is inspected via `docker image inspect --format '{{.Id}}'` and must exactly match `recipe.image_digest`.
-- `--repair-mode` must differ from `recipe.shutdown_mode` and validate cleanly through `load_recipe()`.
-- No Flagsmith credentials are read or injected; cleanup is strictly scoped to command-owned UID-guarded `reduce-*` namespaces.
+- `--repair-mode` accepts only the three real strategies (`prestop_sleep`, `sleep_then_drain`, `drain_then_exit`; demo-only `none` is excluded), must differ from `recipe.shutdown_mode`, and validates cleanly through `load_recipe()`.
+- No Flagsmith credentials are read or injected; cleanup is strictly scoped to command-owned UID-guarded `reduce-*` namespaces. Output directory or file `OSError`s return a clean error message with exit code `2`.
 
 ### Process Exit Codes
 
@@ -53,14 +53,14 @@ Written atomically into `--output-dir`:
    *(If you downloaded a packaged CI image `sample-image.tar.gz` alongside its recorded recipe, skip stamping — `doom replay` checks the digest directly.)*
 3. Reproduce the failure once on `kind` (expects exit `1` / `FAIL`):
    ```bash
-   .venv/bin/python -m reducer.replay_cli artifacts/recipe-6req.yaml \
+   .venv/bin/python -m doom replay artifacts/recipe-6req.yaml \
      --context kind-dr-doom \
      --image dr-doom-sample:local \
      --output-dir artifacts/replay-single
    ```
 4. Verify the 3×3 repair comparison (`prestop_sleep` 3/3 `FAIL` → `sleep_then_drain` 3/3 `PASS`; expects exit `0` / `verified_repair`):
    ```bash
-   .venv/bin/python -m reducer.replay_cli artifacts/recipe-6req.yaml \
+   .venv/bin/python -m doom replay artifacts/recipe-6req.yaml \
      --context kind-dr-doom \
      --image dr-doom-sample:local \
      --repair-mode sleep_then_drain \
@@ -69,21 +69,20 @@ Written atomically into `--output-dir`:
 
 ### Offline CI Integration Notes (`.github/workflows/runner-ci.yml`)
 
-The `offline-kind` job already creates `kind-doom-ci`, runs `bash deploy/build_image.sh` (writing `artifacts/image-digest.json`), and uploads `artifacts/ci/`. A CI replay step can run right after `runner.ci.kind_smoke` with **no Flagsmith key**:
+The `offline-kind` job already creates `kind-doom-ci`, runs `bash deploy/build_image.sh` (writing `artifacts/image-digest.json`), and uploads `artifacts/ci/`. A CI replay step runs right after `runner.ci.kind_smoke` with **no Flagsmith key**:
 ```bash
 python -m reducer \
   --stamp-recipe reducer/fixtures/reduced-failing-recipe.example.yaml \
   --digest-file artifacts/image-digest.json \
   --output-yaml artifacts/ci/replay/recipe-6req.yaml
 
-python -m reducer.replay_cli artifacts/ci/replay/recipe-6req.yaml \
+python -m doom replay artifacts/ci/replay/recipe-6req.yaml \
   --context "kind-${KIND_CLUSTER_NAME}" \
   --image "${IMAGE_NAME}" \
-  --kubeconfig "${KUBECONFIG}" \
   --repair-mode sleep_then_drain \
   --output-dir artifacts/ci/replay
 ```
-**GitHub check conclusion note:** Exit `2` (`INCONCLUSIVE`) fails a standard `GITHUB_TOKEN` workflow step (so inconclusive evidence is **never** reported as a verified green pass). Mapping exit `2` to a GitHub Check `neutral` conclusion requires a separate `checks: write` Checks API call / GitHub App step and must be verified separately in CI.
+**GitHub check conclusion note:** Per C-owner CI handoff, exit `2` (`INCONCLUSIVE`) fails the workflow job directly (no `checks: write` or `neutral` conclusion) so inconclusive evidence can **never** read as a verified pass.
 
 ---
 
