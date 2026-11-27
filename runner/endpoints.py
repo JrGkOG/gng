@@ -13,6 +13,9 @@ class EndpointObserver:
         self.previous: dict[str, str] = {}
 
     def sample(self, offset_ms: int) -> tuple[PodObservation, ...]:
+        return self.record(self.read(), offset_ms)
+
+    def read(self) -> dict[str, str]:
         slices = self.api.list_namespaced_endpoint_slice(
             self.namespace, label_selector=f"kubernetes.io/service-name={self.service}",
             _request_timeout=3,
@@ -31,6 +34,9 @@ class EndpointObserver:
                 else:
                     kind = "endpoint_not_ready"
                 current[target.uid] = kind
+        return current
+
+    def record(self, current: dict[str, str], offset_ms: int) -> tuple[PodObservation, ...]:
         changes = [
             PodObservation(uid, kind, offset_ms)
             for uid, kind in sorted(current.items())
