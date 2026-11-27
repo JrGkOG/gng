@@ -34,6 +34,7 @@ async def rehearse(
     build_request: Callable[[httpx.AsyncClient, PlannedRequest], httpx.Request],
     rollout: Callable[[float], Awaitable[RolloutEvidence]] | None,
     deadline_seconds: float,
+    observe_request: Callable[[TimedObservation], None] | None = None,
 ) -> RehearsalEvidence:
     """Execute a plan through adapters and bound the entire rehearsal."""
     if deadline_seconds <= 0:
@@ -55,7 +56,7 @@ async def rehearse(
     async with asyncio.timeout(deadline_seconds), asyncio.TaskGroup() as group:
         traffic_task = group.create_task(send_workload(
             client, plan.requests, concurrency=settings.concurrency,
-            started_at=start, build_request=signal_dispatch,
+            started_at=start, build_request=signal_dispatch, observe=observe_request,
         ))
         rollout_task = group.create_task(run_rollout()) if rollout is not None else None
 

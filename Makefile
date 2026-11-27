@@ -30,6 +30,7 @@ board-read:
 setup:
 	uv venv -q -p 3.12 --managed-python $(VENV)
 	uv pip install -q -p $(VENV) $(addprefix -r ,$(wildcard */requirements.txt))
+	uv pip install -q -p $(VENV) -e .
 	cd web && npm ci --no-audit --no-fund
 
 test:

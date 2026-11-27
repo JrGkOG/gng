@@ -17,7 +17,9 @@ from runner.workload import PlannedRequest
 class TimedObservation:
     result: RequestObservation
     sent_offset_ms: int
-    finished_offset_ms: int
+    finished_offset_ms: int | None
+    pod_uid: str | None = None
+    request_id_matches: bool = False
 
 
 def open_client(settings: ClientSettings) -> httpx.AsyncClient:
@@ -57,6 +59,7 @@ async def send_workload(
     concurrency: int,
     started_at: float,
     build_request: Callable[[httpx.AsyncClient, PlannedRequest], httpx.Request],
+    observe: Callable[[TimedObservation], None] | None = None,
 ) -> tuple[TimedObservation, ...]:
     """Apply offered offsets relative to the same clock as the rollout."""
     if type(concurrency) is not int or concurrency < 1:
@@ -69,6 +72,13 @@ async def send_workload(
         async with slots:
             request = build_request(client, planned)
             sent = round((monotonic() - started_at) * 1_000)
+            if observe is not None:
+                observe(TimedObservation(RequestObservation(
+                    planned.request_id, RequestOutcome.UNOBSERVED,
+                    error_kind="response_not_observed", sent_offset_ms=sent,
+                ), sent, None))
+            pod_uid = None
+            request_id_matches = False
             try:
                 response = await client.send(request)
             except httpx.RequestError as error:
@@ -77,6 +87,8 @@ async def send_workload(
                     error_kind=transport_error_kind(error),
                 )
             else:
+                pod_uid = response.headers.get("X-Pod-UID")
+                request_id_matches = response.headers.get("X-Request-ID") == planned.request_id
                 status = response.status_code
                 outcome = RequestObservation(
                     planned.request_id,
@@ -85,9 +97,14 @@ async def send_workload(
                     None if 200 <= status < 300 else "server_error" if status >= 500 else "http_error",
                 )
             finished = round((monotonic() - started_at) * 1_000)
-            results[index] = TimedObservation(
-                replace(outcome, sent_offset_ms=sent, finished_offset_ms=finished), sent, finished,
+            observed = TimedObservation(
+                replace(outcome, sent_offset_ms=sent, finished_offset_ms=finished),
+                sent, finished, pod_uid, request_id_matches,
             )
+
+            results[index] = observed
+            if observe is not None:
+                observe(observed)
 
     async with asyncio.TaskGroup() as group:
         for index, request in enumerate(requests):

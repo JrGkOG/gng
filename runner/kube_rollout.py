@@ -28,6 +28,7 @@ async def observe_rollout(
     poll_seconds: float = 0.25,
     capture_logs: Callable[[tuple[str, ...]], Awaitable[None]] | None = None,
     endpoints: EndpointObserver | None = None,
+    observe: Callable[[RolloutEvidence], None] | None = None,
 ) -> RolloutEvidence:
     """Patch the sample Deployment and collect first-observed rollout evidence."""
     if not pod_selector.strip() or poll_seconds <= 0 or observation_timeout_seconds <= 0:
@@ -63,6 +64,8 @@ async def observe_rollout(
     guardrail_complete = None
     deleted: set[str] = set()
     ready: set[str] = set()
+    if observe is not None:
+        observe(RolloutEvidence(tuple(events), RolloutTiming(ack, None, None)))
 
     while monotonic() < deadline:
         current = await asyncio.to_thread(
@@ -102,6 +105,10 @@ async def observe_rollout(
                 await capture_logs(tuple(pod.metadata.name for pod in pods))
         if endpoints is not None:
             events.extend(await asyncio.to_thread(endpoints.sample, offset()))
+        if observe is not None:
+            observe(RolloutEvidence(
+                tuple(events), RolloutTiming(ack, deployment_complete, guardrail_complete),
+            ))
         if deployment_complete is not None and guardrail_complete is not None:
             break
         await asyncio.sleep(min(poll_seconds, max(0, deadline - monotonic())))

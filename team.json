@@ -53,7 +53,9 @@
         "docs",
         "tools",
         "tests/api",
-        "tests/web"
+        "tests/web",
+        "doom",
+        "tests/cli"
       ]
     }
   ]
