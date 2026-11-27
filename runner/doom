@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    rehearse)
+        shift
+        ;;
+    -h|--help)
+        printf 'Usage: doom rehearse [options]\nRun doom rehearse --help for options.\n'
+        exit 0
+        ;;
+    *)
+        printf 'Usage: doom rehearse [options]\n' >&2
+        exit 2
+        ;;
+esac
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m runner.rehearse_cli "$@"

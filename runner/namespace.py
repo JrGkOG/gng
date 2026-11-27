@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import re
 from time import monotonic
 
 from kubernetes.client import CoreV1Api, V1DeleteOptions, V1Namespace, V1ObjectMeta, V1Preconditions
@@ -15,8 +16,9 @@ LANE_NAMES = frozenset(f"lane-{index}" for index in range(1, 5))
 async def rehearsal_namespace(
     core: CoreV1Api, name: str, *, cleanup_timeout_seconds: float = 20,
 ):
-    """Create a fresh lane namespace and delete only the UID created here."""
-    if name not in LANE_NAMES or cleanup_timeout_seconds <= 0:
+    """Create a fresh rehearsal namespace and delete only the UID created here."""
+    owned_rehearsal = re.fullmatch(r"rehearse-[0-9a-f]{12}", name)
+    if (name not in LANE_NAMES and not owned_rehearsal) or cleanup_timeout_seconds <= 0:
         raise ValueError("invalid lane name or cleanup timeout")
     creation = asyncio.create_task(asyncio.to_thread(
         core.create_namespace, V1Namespace(metadata=V1ObjectMeta(name=name)), _request_timeout=3,
