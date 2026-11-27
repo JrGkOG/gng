@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -61,6 +62,22 @@ def _hook_summary(handler: dict[str, Any] | None) -> tuple[str, float | None]:
     return "unknown", None
 
 
+def _scaled(value: Any, replicas: int, round_up: bool) -> int:
+    """Resolve an int-or-percent rollout budget to pods, as Kubernetes does (surge rounds up, unavailable down)."""
+    if isinstance(value, str) and value.endswith("%"):
+        exact = float(value[:-1]) * replicas / 100
+        return math.ceil(exact) if round_up else math.floor(exact)
+    return int(value)
+
+
+def effective_budget(surge: Any, unavailable: Any, replicas: int) -> tuple[int, int]:
+    """Pods the rollout may add and remove. If both resolve to 0, Kubernetes allows 1 unavailable."""
+    s, u = _scaled(surge, replicas, True), _scaled(unavailable, replicas, False)
+    if s == 0 and u == 0:
+        u = 1
+    return s, u
+
+
 def analyze(deployment: dict[str, Any], service: dict[str, Any] | None) -> Report:
     """Pure analysis of a Deployment (and Service) as plain dicts, in Kubernetes camelCase."""
     dname = _get(deployment, "metadata", "name", default="?")
@@ -85,14 +102,13 @@ def analyze(deployment: dict[str, Any], service: dict[str, Any] | None) -> Repor
                     f"strategy {strategy} is outside the supported checks: every old pod stops before new ones start",
                     strategy))
     else:
-        if unavailable not in (0, "0", "0%"):
-            sev = "error" if replicas == 1 else "warning"
+        surge_pods, unavailable_pods = effective_budget(surge, unavailable, replicas)
+        report.settings.update(effectiveMaxSurge=surge_pods, effectiveMaxUnavailable=unavailable_pods)
+        if unavailable_pods > 0:
+            sev = "error" if unavailable_pods >= replicas else "warning"
             add(Finding(sev, dres, "spec.strategy.rollingUpdate.maxUnavailable",
-                        "old pods may stop before replacements are Ready; set maxUnavailable: 0 to keep capacity",
-                        unavailable))
-        if surge in (0, "0", "0%") and unavailable in (0, "0", "0%"):
-            add(Finding("error", dres, "spec.strategy.rollingUpdate",
-                        "maxSurge and maxUnavailable are both 0; the rollout cannot make progress", [surge, unavailable]))
+                        f"up to {unavailable_pods} of {replicas} old pod(s) may stop before replacements are Ready; "
+                        "set maxUnavailable: 0 to keep capacity", unavailable))
     if grace is None:
         add(Finding("info", dres, "spec.template.spec.terminationGracePeriodSeconds",
                     f"not set; Kubernetes uses the default {DEFAULT_GRACE_SECONDS} s", None))
@@ -167,7 +183,7 @@ def render_text(r: Report) -> str:
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     from doom.cli import add_output_arguments, add_target_arguments
-    add_target_arguments(parser)
+    add_target_arguments(parser, context_required=True)  # #22: never fall back to the current context
     add_output_arguments(parser)
     parser.add_argument("--fail-on", choices=("error", "warning"),
                         help="exit 1 if any finding is at least this severe (for CI)")

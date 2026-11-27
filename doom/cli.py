@@ -41,9 +41,10 @@ COMMANDS = (
 )
 
 
-def add_target_arguments(parser: argparse.ArgumentParser, *, service: bool = True) -> None:
-    """Shared target flags. Every cluster operation needs an explicit target; nothing is guessed."""
-    parser.add_argument("--context", help="kubeconfig context to use (default: the current context)")
+def add_target_arguments(parser: argparse.ArgumentParser, *, service: bool = True, context_required: bool = False) -> None:
+    """Shared target flags. Pass context_required=True where the issue demands an explicit cluster target."""
+    parser.add_argument("--context", required=context_required,
+                        help="kubeconfig context to use" + ("" if context_required else " (default: the current context)"))
     parser.add_argument("--namespace", "-n", required=True, help="namespace of the workload")
     parser.add_argument("--deployment", "-d", required=True, help="Deployment name")
     if service:

@@ -86,9 +86,9 @@ def run_cli(monkeypatch, capsys, argv, fetch):
 def test_cli_success_text_and_fail_on(monkeypatch, capsys):
     dep, svc = healthy()
     svc["spec"]["selector"] = {"app": "nope"}
-    code, out = run_cli(monkeypatch, capsys, ["inspect", "-n", "lane-1", "-d", "sample-t1", "-s", "svc-t1"], lambda *a: (dep, svc))
+    code, out = run_cli(monkeypatch, capsys, ["inspect", "--context", "kind-test", "-n", "lane-1", "-d", "sample-t1", "-s", "svc-t1"], lambda *a: (dep, svc))
     assert code == 0 and "[ERROR] service/" in out.out
-    code, _ = run_cli(monkeypatch, capsys, ["inspect", "-n", "lane-1", "-d", "sample-t1", "-s", "svc-t1", "--fail-on", "error"], lambda *a: (dep, svc))
+    code, _ = run_cli(monkeypatch, capsys, ["inspect", "--context", "kind-test", "-n", "lane-1", "-d", "sample-t1", "-s", "svc-t1", "--fail-on", "error"], lambda *a: (dep, svc))
     assert code == 1
 
 
@@ -96,7 +96,7 @@ def test_cli_success_text_and_fail_on(monkeypatch, capsys):
 def test_cli_distinguishes_forbidden_and_missing(monkeypatch, capsys, status, code, kind):
     def boom(*a):
         raise ApiException(status=status, reason="x")
-    got, out = run_cli(monkeypatch, capsys, ["inspect", "-n", "lane-1", "-d", "x", "--json"], boom)
+    got, out = run_cli(monkeypatch, capsys, ["inspect", "--context", "kind-test", "-n", "lane-1", "-d", "x", "--json"], boom)
     assert got == code and json.loads(out.out)["status"] == kind
 
 
@@ -108,3 +108,25 @@ def test_help_and_missing_commands(capsys):
         cli.main(["inspect", "--help"])
     assert cli.main(["watch"]) == 2
     assert "#26" in capsys.readouterr().err
+
+
+def test_inspect_requires_explicit_context_before_touching_kubeconfig(monkeypatch, capsys):
+    def must_not_run(*a):
+        raise AssertionError("fetch must not run without --context")
+    monkeypatch.setattr(di, "fetch", must_not_run)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["inspect", "-n", "lane-1", "-d", "x"])
+    assert e.value.code == 2 and "--context" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("replicas,surge,unavailable,expected", [
+    (1, "25%", "25%", []),          # Kubernetes rounds 0.25 pods down to 0 unavailable, surge up to 1
+    (1, 1, 1, ["error"]),           # a real budget of 1 on 1 replica drops capacity to 0
+    (4, "25%", "25%", ["warning"]), # 1 of 4 pods may be unavailable
+    (2, "0%", "0%", ["warning"]),   # both round to 0, so Kubernetes still allows 1 of 2 unavailable
+])
+def test_max_unavailable_uses_kubernetes_rounding(replicas, surge, unavailable, expected):
+    dep, _ = healthy()
+    dep["spec"]["replicas"] = replicas
+    dep["spec"]["strategy"]["rollingUpdate"] = {"maxSurge": surge, "maxUnavailable": unavailable}
+    assert severities(di.analyze(dep, None), "maxUnavailable") == expected
