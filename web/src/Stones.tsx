@@ -4,7 +4,9 @@ import { useState } from "react";
  * The six stones of Dr Doom: each is one real part of the project, with a live value.
  * Fan-made tribute visuals (original CSS gems); no official artwork.
  */
-export interface StoneStats { runs: number; requests: number; lost: number; events: number; lanes: number; decision: string }
+export interface StoneStats { runs: number; scheduled: number; completed: number; failed: number; unobserved: number; synthetic: number; events: number; lanes: number; decision: string }
+
+const syn = (s: StoneStats) => (s.synthetic ? ` · ${s.synthetic} synthetic run${s.synthetic > 1 ? "s" : ""}` : "");
 
 interface Stone { key: string; name: string; color: string; part: string; does: string; value: (s: StoneStats) => string }
 
@@ -17,16 +19,16 @@ export const STONES: Stone[] = [
     value: (s) => s.decision },
   { key: "reality", name: "Reality", color: "#ff3b4e", part: "the evidence ledger",
     does: "What really happened: client and server notebooks matched by request ID, so every request is completed, failed or vanished.",
-    value: (s) => `${s.requests} requests recorded` },
+    value: (s) => `${s.completed} completed · ${s.failed} failed · ${s.unobserved} unobserved${syn(s)}` },
   { key: "power", name: "Power", color: "#b04cff", part: "the traffic generator",
     does: "Sends the force of simulated requests through every rollout, with frozen client settings so every variant is tested fairly.",
-    value: (s) => `${s.requests} requests sent` },
+    value: (s) => `${s.scheduled} requests scheduled${syn(s)}` },
   { key: "time", name: "Time", color: "#2bff88", part: "the replay timeline",
     does: "Rewinds a rollout millisecond by millisecond, and replays a saved failure on a fresh namespace: PASS, FAIL or INCONCLUSIVE.",
     value: (s) => `${s.events} events in view` },
   { key: "soul", name: "Soul", color: "#ff9a2e", part: "the reducer",
     does: "Finds the essence of a failure: shrinks a failing run to the smallest recipe that still fails, then proves the fix turns it green.",
-    value: (s) => `${s.lost} casualties to study` },
+    value: (s) => `${s.failed} confirmed failures · ${s.unobserved} unobserved to study` },
 ];
 
 export default function Stones({ stats }: { stats: StoneStats }) {

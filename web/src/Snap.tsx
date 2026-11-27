@@ -45,12 +45,12 @@ export default function Snap({ target }: { target: string }) {
       <canvas ref={canvas} className="snap-dust" aria-hidden />
       <button className={`snap ${snapped ? "fired" : ""}`} onClick={snap} aria-describedby="snap-why">
         <span className="snap-gems" aria-hidden>{["#3fa9ff", "#ffd23f", "#ff3b4e", "#b04cff", "#2bff88", "#ff9a2e"].map((c) => <i key={c} style={{ background: c }} />)}</span>
-        {snapped ? "snapped · rehearsals_enabled = OFF" : "the snap · kill switch"}
+        {snapped ? "preview · what rehearsals_enabled = OFF does" : "the snap · kill switch (preview)"}
       </button>
       <p id="snap-why" className="mono small snap-why">
         {snapped
-          ? "Every new test rollout is halted and queued work is cancelled. Pods already shutting down still finish safely."
-          : "In Flagsmith, turning rehearsals_enabled OFF stops every new test instantly, with no deploy. Click to see it."}
+          ? "Preview only: this button changed nothing in Flagsmith. With the real flag OFF, the runner refuses to start new rehearsals once it next reads the flag; pods already shutting down still finish their shutdown."
+          : "In Flagsmith, turning rehearsals_enabled OFF stops new rehearsals at the runner's next flag check, with no deploy. This button only plays an animation."}
       </p>
     </>
   );

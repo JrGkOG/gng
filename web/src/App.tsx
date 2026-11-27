@@ -166,7 +166,7 @@ function CursorGlow() {
 }
 
 function Marquee() {
-  const text = "♾ THE INFINITY PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · A NEW VERSION ARRIVES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop FLAGSMITH CHOOSES ITS VARIANT ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · EVERY CASUALTY IS COUNTED ✶ THE SNAP: rehearsals_enabled OFF HALTS EVERY TEST ✶ ";
+  const text = "♾ THE INFINITY PROTOCOL ✶ SIMULATED TRAFFIC · NOT REAL USERS ✶ I · A NEW VERSION ARRIVES ✶ II · THE OLD POD IS DOOMED (SIGTERM) ✶ III · AT preStop FLAGSMITH CHOOSES ITS VARIANT ✶ IV · SLEEP 12 s / DRAIN 25 s ✶ V · THE NEW POD TAKES THE TRAFFIC ✶ VI · FAILED AND UNOBSERVED ARE COUNTED APART ✶ THE SNAP: rehearsals_enabled OFF STOPS NEW REHEARSALS ✶ ";
   return (
     <div className="marquee" role="note" aria-label="Simulated traffic: generated requests against a sample service, not real users.">
       <div className="marquee-track" aria-hidden>{text.repeat(6)}</div>
@@ -184,8 +184,8 @@ const hue = (mode: string) => MODE_HUE[mode] ?? "var(--fg)";
 const TIPS = [
   "LORE: drain_then_exit seals the gate first, then lets the last requests finish.",
   "LORE: at the final moment (preStop) the doomed pod asks Flagsmith how it must fall.",
-  "LORE: the snap (rehearsals_enabled OFF) halts every test across the multiverse.",
-  "LORE: a request that never answered is a casualty, never a survivor.",
+  "LORE: the snap (rehearsals_enabled OFF) stops new rehearsals once the runner next reads the flag.",
+  "LORE: a request that never answered is unobserved: never a survivor, never a confirmed failure.",
 ];
 
 /** Title-card loading screen shown once per visit. */
@@ -233,11 +233,11 @@ const District = ({ name, why }: { name: string; why: string }) => (
 
 /** 0–5 stars that light up as requests get lost. */
 function Wanted({ lost, total }: { lost: number; total: number }) {
-  const stars = total === 0 ? 0 : lost === 0 ? 0 : Math.min(5, Math.ceil((lost / total) * 10));
+  const stars = total === 0 ? 0 : lost === 0 ? 0 : Math.min(5, Math.ceil((lost / total) * 10));  // confirmed failures only
   return (
-    <div className={`wanted ${stars ? "hot" : ""}`} aria-label={`${stars} of 5 heat stars: ${lost} of ${total} requests lost`}>
+    <div className={`wanted ${stars ? "hot" : ""}`} aria-label={`${stars} of 5 heat stars: ${lost} of ${total} scheduled requests confirmed failed`}>
       {[0, 1, 2, 3, 4].map((i) => <span key={i} className={i < stars ? "on" : ""} style={{ animationDelay: `${i * 120}ms` }}>★</span>)}
-      <small className="mono">threat level · 1 star per 10% of requests lost</small>
+      <small className="mono">threat level · 1 star per 10% of scheduled requests confirmed failed</small>
     </div>
   );
 }
@@ -273,8 +273,11 @@ function Slam({ text, tone }: { text: string; tone: "good" | "bad" | "meh" }) {
 }
 
 function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: boolean }[] }) {
-  const total = runs.reduce((n, r) => n + r.requests_total, 0);
-  const lost = runs.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0);
+  const scheduled = runs.reduce((n, r) => n + r.requests_total, 0);
+  const completed = runs.reduce((n, r) => n + r.requests_completed, 0);
+  const failed = runs.reduce((n, r) => n + r.requests_failed, 0);
+  const unobserved = runs.reduce((n, r) => n + r.requests_unobserved, 0);
+  const synthetic = runs.filter((r) => r.synthetic).length;
   return (
     <header className="hero">
       <DoomHero pods={pods} />
@@ -289,13 +292,15 @@ function Hero({ runs, pods }: { runs: RunSummary[]; pods: { uid: string; gone: b
         Dr Doom replays real rollouts on a local cluster, lets Flagsmith assign one of four shutdown strategies,
         counts every request that got lost, and keeps the strategy that loses none.
       </p>
-      <Wanted lost={lost} total={total} />
+      <Wanted lost={failed} total={scheduled} />
       <div className="stats">
-        <Stat label="survivors · requests kept alive" value={total - lost} />
+        <Stat label="requests scheduled" value={scheduled} />
+        <Stat label="completed · confirmed answers" value={completed} />
+        <Stat label="failed · confirmed errors" value={failed} warn={failed > 0} />
+        <Stat label="unobserved · outcome unknown" value={unobserved} warn={unobserved > 0} />
         <Stat label="missions fought" value={runs.length} />
-        <Stat label="requests sent into battle" value={total} />
-        <Stat label="casualties · lost or no answer" value={lost} warn={lost > 0} />
       </div>
+      {synthetic > 0 && <p className="mono small"><span className="tag">synthetic</span> {synthetic} of {runs.length} runs are synthetic fixtures, not measured rollouts; the counts above include them.</p>}
       <Snap target=".hero h1" />
     </header>
   );
@@ -342,7 +347,7 @@ function RunCard({ r, active, onPick, i }: { r: RunSummary; active: boolean; onP
   return (
     <button className={`card ${active ? "active electric" : ""}`} onClick={onPick} onPointerMove={tilt} onPointerLeave={untilt} style={{ ["--c" as string]: hue(r.assigned_mode), animationDelay: `${i * 90}ms` }}>
       <div className="mission mono">mission</div>
-      {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed + r.requests_unobserved === 0 ? "survived" : "fell"}</div>}
+      {r.state === "completed" && <div className={`stamp ${r.requests_failed + r.requests_unobserved === 0 ? "pass" : "fail"}`}>{r.requests_failed > 0 ? "fell" : r.requests_unobserved > 0 ? "unverified" : "survived"}</div>}
       <div className="card-top">
         <span className={`dot state-${r.state}`} />{r.state}
         {r.synthetic && <span className="tag">synthetic</span>}
@@ -471,8 +476,11 @@ export default function App() {
           <District name="THE SIX STONES" why="Dr Doom is built from six parts; each stone is one of them" />
           <div className="panel-head"><h2><span className="num">0</span> The infinity stones</h2><span className="mono small">hover or tap a stone</span></div>
           <Stones stats={{
-            runs: list.length, requests: list.reduce((n, r) => n + r.requests_total, 0),
-            lost: list.reduce((n, r) => n + r.requests_failed + r.requests_unobserved, 0),
+            runs: list.length, scheduled: list.reduce((n, r) => n + r.requests_total, 0),
+            completed: list.reduce((n, r) => n + r.requests_completed, 0),
+            failed: list.reduce((n, r) => n + r.requests_failed, 0),
+            unobserved: list.reduce((n, r) => n + r.requests_unobserved, 0),
+            synthetic: list.filter((r) => r.synthetic).length,
             events: run?.ok ? run.data.pod_events.length + run.data.requests.length : 0, lanes: 4,
             decision: results?.ok ? `decision: ${results.data.profiles[0]?.decision ?? "pending"}` : "decision pending",
           }} />

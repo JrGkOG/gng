@@ -8,7 +8,7 @@ const SPOTS = [
   { key: "hand", x: 82, y: 86, title: "His green power = Flagsmith's decision", body: "At preStop the old pod asks Flagsmith how it must fall: prestop_sleep, sleep_then_drain or drain_then_exit." },
   { key: "chain", x: 55, y: 53, title: "The chain = the handover", body: "Old pod and new pod are linked: traffic must pass from one to the other without dropping a request." },
   { key: "police", x: 91, y: 57, title: "The sirens = a rollout in progress", body: "A new version is arriving and the old pod is under siege. One replica, maxSurge 1, maxUnavailable 0." },
-  { key: "mist", x: 10, y: 74, title: "The mist = casualties", body: "Requests that fail or never answer vanish here. Every one is counted; none is ever counted as a pass." },
+  { key: "mist", x: 10, y: 74, title: "The mist = lost requests", body: "Confirmed failures and unobserved requests (no answer seen) are counted separately here. Neither is ever counted as a pass." },
 ];
 
 /**
