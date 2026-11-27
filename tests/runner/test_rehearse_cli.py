@@ -59,8 +59,7 @@ class RehearseCliTests(unittest.TestCase):
         assert all(row["outcome"] == "unobserved" for row in record["requests"])
         assert not (tmp_path / "recipe.yaml").exists()
 
-    def test_dropped_run_exports_compatible_recipe_and_measured_timeline(self):
-        tmp_path = self.directory
+    def _sample_capture(self):
         capture = RehearsalCapture(old_uids=(OLD_UID,))
         for name, outcome, sent, done, pod_uid in (
             ("before", RequestOutcome.COMPLETED, 1, 2_001, OLD_UID),
@@ -71,7 +70,7 @@ class RehearseCliTests(unittest.TestCase):
             capture.observe_request(TimedObservation(RequestObservation(
                 name, outcome, None if failed else 200, "protocol_error" if failed else None,
                 sent, done,
-            ), sent, done, pod_uid))
+            ), sent, done, pod_uid, not failed))
         capture.observe_rollout(RolloutEvidence(
             (
                 PodObservation(OLD_UID, "endpoint_ready", 1_750),
@@ -82,7 +81,11 @@ class RehearseCliTests(unittest.TestCase):
             ),
             RolloutTiming(1_850, 8_000, 14_900),
         ))
-        record, verdict = export(tmp_path, capture)
+        return capture
+
+    def test_dropped_run_exports_compatible_recipe_and_measured_timeline(self):
+        tmp_path = self.directory
+        record, verdict = export(tmp_path, self._sample_capture())
         assert verdict == "fail"
         assert record["requests"][1]["error_kind"] == "protocol_error"
         assert record["requests"][1]["accepted_offset_ms"] is None
@@ -90,6 +93,22 @@ class RehearseCliTests(unittest.TestCase):
         recipe = load_recipe(yaml.safe_load((tmp_path / "recipe.yaml").read_text()))
         assert recipe.plan == PLAN
         assert json.loads((tmp_path / "evidence.json").read_text())["source"] == "offline"
+
+    def test_unmatched_success_response_is_not_counted_as_completed(self):
+        for pod_uid, request_id_matches in ((NEW_UID, False), (None, True)):
+            with self.subTest(pod_uid=pod_uid, request_id_matches=request_id_matches):
+                capture = self._sample_capture()
+                row = capture.requests["during"]
+                capture.observe_request(TimedObservation(
+                    RequestObservation("during", RequestOutcome.COMPLETED, 200,
+                                       sent_offset_ms=row.sent_offset_ms, finished_offset_ms=row.finished_offset_ms),
+                    row.sent_offset_ms, row.finished_offset_ms, pod_uid, request_id_matches,
+                ))
+                record, verdict = export(self.directory, capture)
+                self.assertEqual(verdict, "inconclusive")
+                self.assertEqual(record["requests"][1]["outcome"], "unobserved")
+                self.assertIn("response_identity_unverified", record["errors"])
+                self.assertFalse((self.directory / "recipe.yaml").exists())
 
     def test_invalid_context_is_rejected_before_any_cluster_mutation(self):
         for context in ("production", "kind-missing"):

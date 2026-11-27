@@ -19,6 +19,7 @@ class TimedObservation:
     sent_offset_ms: int
     finished_offset_ms: int | None
     pod_uid: str | None = None
+    request_id_matches: bool = False
 
 
 def open_client(settings: ClientSettings) -> httpx.AsyncClient:
@@ -77,6 +78,7 @@ async def send_workload(
                     error_kind="response_not_observed", sent_offset_ms=sent,
                 ), sent, None))
             pod_uid = None
+            request_id_matches = False
             try:
                 response = await client.send(request)
             except httpx.RequestError as error:
@@ -86,6 +88,7 @@ async def send_workload(
                 )
             else:
                 pod_uid = response.headers.get("X-Pod-UID")
+                request_id_matches = response.headers.get("X-Request-ID") == planned.request_id
                 status = response.status_code
                 outcome = RequestObservation(
                     planned.request_id,
@@ -95,7 +98,8 @@ async def send_workload(
                 )
             finished = round((monotonic() - started_at) * 1_000)
             observed = TimedObservation(
-                replace(outcome, sent_offset_ms=sent, finished_offset_ms=finished), sent, finished, pod_uid,
+                replace(outcome, sent_offset_ms=sent, finished_offset_ms=finished),
+                sent, finished, pod_uid, request_id_matches,
             )
 
             results[index] = observed

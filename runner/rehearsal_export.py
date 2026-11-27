@@ -109,13 +109,27 @@ def export_rehearsal(
     if not capture.old_uids or not set(capture.old_uids) <= applied or mismatched.intersection(capture.old_uids):
         errors.append("applied_mode_not_confirmed")
     ready = {row["pod_uid"] for row in pod_events if row["kind"] == "ready"}
+    known_pods = set(capture.old_uids) | ready
+    unverified_response = False
+    for row in requests:
+        if row["outcome"] != RequestOutcome.COMPLETED:
+            continue
+        observation = capture.requests[row["request_id"]]
+        if not observation.request_id_matches or row["pod_uid"] not in known_pods:
+            row["outcome"] = RequestOutcome.UNOBSERVED
+            row["error_kind"] = "response_identity_unverified"
+            unverified_response = True
+    if unverified_response:
+        errors.append("response_identity_unverified")
     if timing is not None and timing.guardrail_complete_offset_ms is not None:
-        before = any(row["pod_uid"] in capture.old_uids and row["sent_offset_ms"] is not None
+        before = any(row["outcome"] == RequestOutcome.COMPLETED and row["pod_uid"] in capture.old_uids
+                     and row["sent_offset_ms"] is not None
                      and row["sent_offset_ms"] < timing.patch_ack_offset_ms for row in requests)
         during = any(row["sent_offset_ms"] is not None
                      and timing.patch_ack_offset_ms <= row["sent_offset_ms"]
                      < timing.guardrail_complete_offset_ms for row in requests)
-        after = any(row["pod_uid"] in ready and row["sent_offset_ms"] is not None
+        after = any(row["outcome"] == RequestOutcome.COMPLETED and row["pod_uid"] in ready
+                    and row["sent_offset_ms"] is not None
                     and row["sent_offset_ms"] >= timing.guardrail_complete_offset_ms
                     for row in requests)
         if not (before and during and after):
