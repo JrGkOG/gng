@@ -6,7 +6,7 @@ import Stones from "./Stones";
 import Snap from "./Snap";
 import { Reactor, ShieldThrow, Thunder } from "./Powers2D";
 import { PowerFx, PowerTag, POWERS } from "./Powers";
-import { Fetched, get, ProfileResult, Results, RunRecord, RunSummary, timeline } from "./api";
+import { EnvironmentResult, excludedTotal, Fetched, get, REASON_TEXT, Results, RunRecord, RunSummary, timeline } from "./api";
 
 const POLL_MS = 3000;
 
@@ -405,33 +405,39 @@ function Timeline({ run }: { run: RunRecord }) {
   );
 }
 
-function Profile({ p }: { p: ProfileResult }) {
-  const most = Math.max(1, ...p.arms.map((a) => a.runs));
+const pct = (v: number | null) => (v === null ? "not reported" : `${Math.round(v * 100)}%`);
+
+function Profile({ p }: { p: EnvironmentResult }) {
+  const most = Math.max(1, ...p.arms.map((a) => a.valid_runs + excludedTotal(a)));
+  const picked = p.decision.selected_mode;
+  const tone = picked && picked !== "prestop_sleep" ? "good" : p.decision.reason === "srm_warning" ? "bad" : "meh";
   return (
     <article className="profile electric">
-      <Slam text={p.decision === "winner" ? `endgame · the ${p.winner_mode} variant saves more requests` : p.decision === "inconclusive" ? "no variant proven · the control timeline (prestop_sleep) holds" : p.decision === "control" ? "the control timeline holds · prestop_sleep" : "the multiverse is silent · no results yet"}
-        tone={p.decision === "winner" ? "good" : p.decision === "unavailable" ? "bad" : "meh"} />
-      <div className="verdict" data-d={p.decision}>
-        <span className="mono small">{p.profile}</span>
-        <strong aria-label={p.decision}><Letters text={p.decision} /></strong>
-        {p.winner_mode && <span>→ {p.winner_mode}</span>}
+      <Slam text={picked ? `endgame · ${picked} selected · ${p.decision.label}` : `no variant selected · ${REASON_TEXT[p.decision.reason]}`} tone={tone} />
+      <div className="verdict" data-d={picked ? "winner" : "inconclusive"}>
+        <span className="mono small">{p.environment} · {p.profile}</span>
+        <strong aria-label={p.decision.reason}><Letters text={picked ? "selected" : "no pick"} /></strong>
+        {picked && <span>→ {picked}</span>}
       </div>
-      <p className="reason">{p.decision_reason}</p>
-      <Skyline3D profile={p} />
-      <p className="mono small scene-cap">one tower per shutdown strategy · height = runs that counted · red top = dropped requests · hover a tower</p>
-      <div className="arms">
-        {p.arms.map((a) => (
-          <div key={a.mode} className="arm" style={{ ["--c" as string]: hue(a.mode) }}>
-            <div className="arm-name glitch" data-t={POWERS[a.mode] ? `${POWERS[a.mode].hero}'s ${POWERS[a.mode].power}` : a.mode}><PowerTag mode={a.mode} /></div>
-            <div className="arm-bar"><i style={{ width: `${(a.runs / most) * 100}%` }} /><s style={{ width: `${(a.eligible_runs / most) * 100}%` }} /></div>
-            <div className="mono small">{a.eligible_runs}/{a.runs} eligible · {a.dropped_requests} dropped</div>
-          </div>
-        ))}
-      </div>
+      <p className="reason">{REASON_TEXT[p.decision.reason]} · <span className="tag">{p.decision.label}</span>
+        {p.decision.unresolved_between_arms && " · unresolved between arms"}{p.srm_warning && " · SRM warning"}</p>
+      {p.arms.length === 0 ? <p className="empty">No scored runs in this environment yet.</p> : <>
+        <Skyline3D env={p} />
+        <p className="mono small scene-cap">one tower per shutdown strategy · height = valid runs · green = runs with zero dropped requests · hover a tower</p>
+        <div className="arms">
+          {p.arms.map((a) => (
+            <div key={a.mode} className="arm" style={{ ["--c" as string]: hue(a.mode) }}>
+              <div className="arm-name glitch" data-t={POWERS[a.mode] ? `${POWERS[a.mode].hero}'s ${POWERS[a.mode].power}` : a.mode}><PowerTag mode={a.mode} /> <span className="mono small">{a.role}</span></div>
+              <div className="arm-bar"><i style={{ width: `${(a.valid_runs / most) * 100}%` }} /><s style={{ width: `${(a.conversions / most) * 100}%` }} /></div>
+              <div className="mono small">{a.conversions}/{a.valid_runs} valid runs with zero drops · {excludedTotal(a)} excluded · win prob. vs control {pct(a.native.win_probability_vs_control)} · over-60 s {pct(a.guardrail_over_60s_rate)}</div>
+            </div>
+          ))}
+        </div>
+      </>}
       <dl className="meta mono small">
-        <dt>native statistics</dt><dd>{p.native_statistics ? JSON.stringify(p.native_statistics) : "not available from Flagsmith"}</dd>
-        <dt>guardrail source</dt><dd>{p.guardrail_source ?? "none"}</dd>
-        <dt>tie-break</dt><dd>{p.tie_break ?? "none"}</dd>
+        <dt>native statistics</dt><dd>{p.provenance.native}</dd>
+        <dt>guardrail</dt><dd>{p.provenance.guardrail}</dd>
+        <dt>pairwise</dt><dd>{p.pairwise.computed ? `P(A beats B) ${pct(p.pairwise.p_a_beats_b)}` : "not computed"} · {p.pairwise.label}</dd>
       </dl>
     </article>
   );
@@ -482,7 +488,7 @@ export default function App() {
             unobserved: list.reduce((n, r) => n + r.requests_unobserved, 0),
             synthetic: list.filter((r) => r.synthetic).length,
             events: run?.ok ? run.data.pod_events.length + run.data.requests.length : 0, lanes: 4,
-            decision: results?.ok ? `decision: ${results.data.profiles[0]?.decision ?? "pending"}` : "decision pending",
+            decision: results?.ok ? (results.data.environments.map((e) => `${e.environment}: ${e.decision.selected_mode ?? "no pick"}`).join(" · ") || "decision pending") + (results.data.synthetic ? " (synthetic)" : "") : "decision pending",
           }} />
         </section>
 
@@ -503,14 +509,13 @@ export default function App() {
           <District name="ENDGAME" why="every rollout ran in its own universe with its own variant; the multiverse delivers its verdict" />
           <div className="panel-head">
             <h2><span className="num">III</span> The multiverse verdict</h2>
-            {results?.ok && <span className="tag">{results.data.source}{results.data.synthetic && results.data.source !== "synthetic" ? " · synthetic" : ""}</span>}
+            {results?.ok && <span className="tag">{results.data.synthetic ? "synthetic fixture · not a result" : results.data.protocol_version} · {new Date(results.data.generated_at).toLocaleString()}</span>}
           </div>
           {!results ? <p className="mono">loading…</p> : !results.ok ? (
             <p className="empty">No results yet <span className="mono small">({results.error})</span>. Nothing is shown until real data exists.</p>
           ) : (
             <>
-              {results.data.profiles.map((p) => <Profile key={p.profile} p={p} />)}
-              {results.data.exclusions.length > 0 && <p className="mono small">exclusions: {results.data.exclusions.join("; ")}</p>}
+              {results.data.environments.map((p) => <Profile key={p.environment} p={p} />)}
               <a className="cta" onPointerMove={magnet} onPointerLeave={(e) => (e.currentTarget.style.transform = "")} download="dr-doom-results.json" href={`data:application/json,${encodeURIComponent(JSON.stringify(results.data, null, 2))}`}>Download results bundle ↓</a>
             </>
           )}

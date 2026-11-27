@@ -1,9 +1,10 @@
 """Version 1 API payloads. Mirrors runner/fixtures/run-record.example.json (B owns the ledger)."""
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = 1
 
@@ -115,38 +116,88 @@ class RunList(Strict):
     runs: list[RunSummary]
 
 
+class ExcludedRuns(Strict):
+    fallback: int = Field(ge=0)
+    timing_warning: int = Field(ge=0)
+    mode_mismatch: int = Field(ge=0)
+    evidence: int = Field(ge=0)
+    delivery: int = Field(ge=0)
+
+
+class NativeStatistics(Strict):
+    """Flagsmith's own experiment statistics, passed through. None = Flagsmith has not reported it."""
+    win_probability_vs_control: float | None = Field(default=None, ge=0, le=1)
+    lift_interval: tuple[float, float] | None = None
+
+
 class ArmResult(Strict):
     mode: str
-    runs: int = Field(ge=0)
-    eligible_runs: int = Field(ge=0)
-    dropped_requests: int = Field(ge=0)
+    role: str  # "control" for prestop_sleep; others as C names them
+    valid_runs: int = Field(ge=0)
+    conversions: int = Field(ge=0)  # valid runs with zero dropped requests
+    excluded: ExcludedRuns
+    native: NativeStatistics
+    guardrail_over_60s_rate: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _conversions_fit(self) -> "ArmResult":
+        if self.conversions > self.valid_runs:
+            raise ValueError("conversions cannot exceed valid_runs")
+        return self
 
 
-class Decision(StrEnum):
-    WINNER = "winner"
-    CONTROL = "control"
-    INCONCLUSIVE = "inconclusive"
-    UNAVAILABLE = "unavailable"
+class Pairwise(Strict):
+    computed: bool
+    p_a_beats_b: float | None = Field(default=None, ge=0, le=1)
+    label: str
 
 
-class ProfileResult(Strict):
+class DecisionReason(StrEnum):
+    NO_ARM_QUALIFIED = "no_arm_qualified"
+    ONE_ARM_QUALIFIED = "one_arm_qualified"
+    BOTH_QUALIFIED_PAIRWISE_WINNER = "both_qualified_pairwise_winner"
+    BOTH_QUALIFIED_DEFAULT_UNRESOLVED = "both_qualified_default_unresolved"
+    INSUFFICIENT_SAMPLE = "insufficient_sample"
+    SRM_WARNING = "srm_warning"
+
+
+NO_SELECTION = {DecisionReason.NO_ARM_QUALIFIED, DecisionReason.INSUFFICIENT_SAMPLE, DecisionReason.SRM_WARNING}
+
+
+class Decision(Strict):
+    selected_mode: str | None
+    reason: DecisionReason
+    unresolved_between_arms: bool
+    label: str  # e.g. "exploratory"; shown as given
+
+    @model_validator(mode="after")
+    def _no_mode_without_qualifier(self) -> "Decision":
+        if self.reason in NO_SELECTION and self.selected_mode is not None:
+            raise ValueError(f"selected_mode must be null when reason is {self.reason}")
+        return self
+
+
+class Provenance(Strict):
+    native: str
+    guardrail: str
+
+
+class EnvironmentResult(Strict):
+    environment: str
     profile: str
-    arms: list[ArmResult]
-    native_statistics: dict | None  # C's payload, passed through as-is; None = not available
-    guardrail_source: str | None
-    tie_break: str | None
+    arms: list[ArmResult]  # empty until runs are scored
+    srm_warning: bool
+    pairwise: Pairwise
     decision: Decision
-    decision_reason: str
-    winner_mode: str | None
+    provenance: Provenance
 
 
 class Results(Strict):
-    """C's decision payload. Placeholder until C publishes the real one (C->D contract)."""
-    schema_version: Literal[1]
+    """C06 results payload, PROTOCOL.md section 7 (C/D interface v1)."""
+    protocol_version: Literal["c06-v1"]
     synthetic: bool
-    source: RunSource
-    profiles: list[ProfileResult]
-    exclusions: list[str]
+    generated_at: datetime
+    environments: list[EnvironmentResult]
 
 
 class ApiError(Strict):

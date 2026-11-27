@@ -25,14 +25,32 @@ export interface RunRecord {
   errors: string[]; exclusions: string[]; artifacts: string[];
 }
 
-export interface ProfileResult {
-  profile: string;
-  arms: { mode: string; runs: number; eligible_runs: number; dropped_requests: number }[];
-  native_statistics: Record<string, unknown> | null; guardrail_source: string | null; tie_break: string | null;
-  decision: "winner" | "control" | "inconclusive" | "unavailable"; decision_reason: string; winner_mode: string | null;
+/** C06 results payload, experiments/PROTOCOL.md section 7 (C/D interface v1). */
+export interface Arm {
+  mode: string; role: string; valid_runs: number; conversions: number;
+  excluded: { fallback: number; timing_warning: number; mode_mismatch: number; evidence: number; delivery: number };
+  native: { win_probability_vs_control: number | null; lift_interval: [number, number] | null };
+  guardrail_over_60s_rate: number | null;
 }
+export type DecisionReason = "no_arm_qualified" | "one_arm_qualified" | "both_qualified_pairwise_winner"
+  | "both_qualified_default_unresolved" | "insufficient_sample" | "srm_warning";
+export interface EnvironmentResult {
+  environment: string; profile: string; arms: Arm[]; srm_warning: boolean;
+  pairwise: { computed: boolean; p_a_beats_b: number | null; label: string };
+  decision: { selected_mode: string | null; reason: DecisionReason; unresolved_between_arms: boolean; label: string };
+  provenance: { native: string; guardrail: string };
+}
+export interface Results { protocol_version: "c06-v1"; synthetic: boolean; generated_at: string; environments: EnvironmentResult[] }
 
-export interface Results { schema_version: 1; synthetic: boolean; source: Source; profiles: ProfileResult[]; exclusions: string[] }
+export const REASON_TEXT: Record<DecisionReason, string> = {
+  no_arm_qualified: "no strategy qualified",
+  one_arm_qualified: "one strategy qualified",
+  both_qualified_pairwise_winner: "two qualified; our pairwise analysis picked one",
+  both_qualified_default_unresolved: "two qualified; not separable, the default stands",
+  insufficient_sample: "not enough scored runs yet",
+  srm_warning: "assignment ratio looks off (SRM); no decision",
+};
+export const excludedTotal = (a: Arm) => Object.values(a.excluded).reduce((n, v) => n + v, 0);
 
 export type Fetched<T> = { ok: true; data: T } | { ok: false; error: string };
 
