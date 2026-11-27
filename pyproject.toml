@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dr-doom"
+version = "0.1.0"
+description = "Dr Doom: Kubernetes rollout diagnosis, Flagsmith shutdown comparison and replay"
+requires-python = ">=3.12"
+# Runtime dependencies are pinned per component in */requirements.txt; `make setup` installs them.
+
+[project.scripts]
+doom = "doom.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["doom*", "deploy*", "runner*", "reducer*", "flagsmith_integration*", "experiments*", "export*", "api*"]

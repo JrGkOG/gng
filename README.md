@@ -21,6 +21,29 @@ make demo-down      # remove the kind cluster
 
 `make demo-offline IMAGE_TAR=path/to/sample-image.tar.gz` loads the image from the CI artifact (checksum verified) instead of building it. `make demo` is the live Flagsmith route; it needs a git-ignored `.env` with the server-side key and C's bootstrap script, and stops with a clear message until both exist.
 
+## The `doom` command
+
+`make setup` installs a `doom` command into `.venv` (or run `pip install -e .` in a Python 3.12 environment after installing the component requirements).
+
+```bash
+.venv/bin/doom --help
+.venv/bin/doom inspect -n lane-1 -d sample-run1 -s svc-run1            # read-only report
+.venv/bin/doom inspect -n lane-1 -d sample-run1 -s svc-run1 --json     # versioned JSON (doom.inspect/v1)
+.venv/bin/doom inspect -n lane-1 -d sample-run1 --fail-on error        # exit 1 on any error finding (CI)
+```
+
+| Command | What it does | Issue |
+|---|---|---|
+| `doom inspect` | Reads one Deployment and Service (GET only, no Flagsmith key) and reports replicas, strategy, maxSurge/maxUnavailable, readiness probes, preStop hooks, grace period and whether the Service selector matches the pod labels. Each finding names the resource and field. | #22 |
+| `doom rehearse` | Run a local rollout under traffic and export evidence | #23 |
+| `doom compare` | Run or summarize a native Flagsmith shutdown comparison | #24 |
+| `doom replay` | Reproduce a recorded failure and verify a repair | #25 |
+| `doom watch` | Passively observe an externally triggered rollout | #26 |
+
+Exit codes: 0 success, 1 a `--fail-on` check failed, 2 usage or kubeconfig error, 3 forbidden (missing `get` permission), 4 object not found.
+
+**Adding a command:** put it in your own module with `add_arguments(parser)` and `run_command(args) -> int`, then point its entry in `doom/cli.py` `COMMANDS` at that module. Use `doom.cli.add_target_arguments` for `--context/--namespace/--deployment/--service` and `add_output_arguments` for `--json`. A missing module or dependency only disables that one command.
+
 ## What the UI shows
 
 Run list, per-run timeline (request and pod lifecycle events, applied shutdown mode, errors, requests that were never observed) and results per profile. Every page carries a SIMULATED TRAFFIC banner, and synthetic, offline, lab and demo data are labelled. If native Flagsmith statistics or results are unavailable the UI says so; it never fills in numbers.
