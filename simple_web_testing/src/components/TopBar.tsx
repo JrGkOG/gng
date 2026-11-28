@@ -61,7 +61,7 @@ export default function TopBar({
             <span className="ot-pulse-dot" aria-hidden="true" />
             SIMULATED TRAFFIC
           </span>
-          {anySynthetic && <span className="ot-badge ot-badge-warn">SYNTHETIC FIXTURES</span>}
+          {anySynthetic && <span className="ot-badge ot-badge-warn">SYNTHETIC DATA</span>}
           <span className={`ot-badge ${apiOnline ? "ot-badge-ok" : "ot-badge-fail"}`}>
             API :8000 {apiOnline ? `${health.latencyMs}ms` : health ? "OFF" : "..."}
           </span>

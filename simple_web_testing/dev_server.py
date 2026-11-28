@@ -276,7 +276,7 @@ async def execute_local_sandbox_rollout(
 
     return {
         "schema_version": 1,
-        "synthetic": False,
+        "synthetic": True,
         "run_id": run_id,
         "state": "completed",
         "profile": flags.profile,
@@ -363,7 +363,10 @@ def create_dev_app(
         out: list[dict] = []
         for path in files[:30]:
             try:
-                out.append(json.loads(path.read_text(encoding="utf-8")))
+                record = json.loads(path.read_text(encoding="utf-8"))
+                # Sandbox records saved by earlier versions were mislabeled.
+                record["synthetic"] = True
+                out.append(record)
             except Exception:
                 continue
         return out

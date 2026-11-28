@@ -213,7 +213,7 @@ export default function RunDetailPanel({
       {record && metrics && clocks && verdict && (
         <>
           {/* Truthfulness / Origin Banners */}
-          {record.synthetic && (
+          {record.synthetic && selectedOrigin !== "dev_sandbox" && (
             <div className="ot-alert" role="note">
               <span>
                 <strong>[SYNTHETIC FIXTURE]</strong> Example contract fixture — not a live measured

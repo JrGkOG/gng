@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -79,6 +80,14 @@ def test_live_local_sandbox_run_none_drops_and_sleep_then_drain_saves_all(tmp_pa
     # Produced record must pass the shared FastAPI v1 RunRecord validator!
     validated_none = RunRecord.model_validate(none_body["record"])
     assert validated_none.assignment.assigned_mode == "none"
+    assert validated_none.synthetic is True
+    assert none_body["summary"]["synthetic"] is True
+    run_file = tmp_path / "sandbox" / "runs" / f"run-record-{validated_none.run_id}.json"
+    saved = json.loads(run_file.read_text(encoding="utf-8"))
+    assert saved["synthetic"] is True
+    saved["synthetic"] = False
+    run_file.write_text(json.dumps(saved), encoding="utf-8")
+    assert client.get(f"/dev-api/runs/{validated_none.run_id}").json()["synthetic"] is True
 
     # 2) Switch to `sleep_then_drain`: all 8 requests must succeed with 0 drops.
     client.post(
@@ -102,6 +111,7 @@ def test_live_local_sandbox_run_none_drops_and_sleep_then_drain_saves_all(tmp_pa
     listed = client.get("/dev-api/runs")
     assert listed.status_code == 200
     assert len(listed.json()["runs"]) == 2
+    assert all(row["synthetic"] is True for row in listed.json()["runs"])
 
 
 def test_compare_all_runs_all_four_modes_on_same_workload(tmp_path: Path) -> None:
@@ -109,6 +119,7 @@ def test_compare_all_runs_all_four_modes_on_same_workload(tmp_path: Path) -> Non
     res = client.post("/dev-api/compare-all", json={"seed": 108})
     assert res.status_code == 200
     body = res.json()
+    assert all(row["record"]["synthetic"] is True for row in body["comparisons"])
     by_mode = {row["mode"]: row["summary"] for row in body["comparisons"]}
     assert set(by_mode.keys()) == {"none", "prestop_sleep", "drain_then_exit", "sleep_then_drain"}
     assert by_mode["none"]["requests_failed"] > 0

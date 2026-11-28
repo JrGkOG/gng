@@ -56,7 +56,7 @@ export default function RunsListPanel({
       if (strategyFilter !== "all" && r.assigned_mode !== strategyFilter) return false;
       if (sourceFilter === "dev_sandbox" && r.origin !== "dev_sandbox") return false;
       if (sourceFilter === "measured" && (r.origin !== "shared_api" || r.synthetic)) return false;
-      if (sourceFilter === "synthetic" && !r.synthetic) return false;
+      if (sourceFilter === "synthetic" && (!r.synthetic || r.origin === "dev_sandbox")) return false;
       if (!q) return true;
       return (
         r.run_id.toLowerCase().includes(q) ||
