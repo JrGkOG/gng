@@ -47,6 +47,9 @@ def score_rehearsal(
         return Score(False, False, "applied_mode_missing")
     if any(modes != {assigned_mode} for modes in recorded_modes.values()):
         return Score(False, False, "mode_mismatch")
+    if any(event.pod_uid in old_pod_uids and event.kind == "shutdown_timing_warning"
+           for event in evidence.rollout.events):
+        return Score(False, False, "timing_warning")
 
     expected = tuple(row.request_id for row in plan.requests)
     if not expected:
