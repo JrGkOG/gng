@@ -24,7 +24,7 @@ const AREAS = [
     area: "A — Service, Deploy, Reducer & Dev UI",
     owner: "Praneeth (@PraneethUday)",
     folders: "sample_service/, deploy/, reducer/, simple_web_testing/",
-    done: "4 shutdown modes, keep-alive Connection: close fix, kind manifests, bounded reducer, doom replay CLI + shared-clock CI fix, Neo-Brutalist simple UI + manual feature switcher.",
+    done: "4 shutdown modes, keep-alive Connection: close fix, kind manifests, bounded reducer, doom replay CLI + shared-clock CI fix, Obsidian Telemetry dev UI + manual feature switcher.",
   },
   {
     area: "B — Runner, Ledger & Replay Engine",
@@ -63,84 +63,90 @@ export default function SystemGuidePanel({
   };
 
   return (
-    <div className="nb-panel-inner">
-      {/* 1. What Dr Doom Does */}
-      <section className="nb-card" aria-labelledby="guide-what-heading">
-        <div className="nb-card-head">
+    <div className="ot-panel-stack">
+      {/* 1. Plain-English Overview */}
+      <section className="ot-card ot-card-surface1" aria-labelledby="guide-what-heading">
+        <div className="ot-card-head" style={{ borderBlockEnd: 0, paddingBlockEnd: 0 }}>
           <div>
-            <h2 id="guide-what-heading" className="nb-card-title">
-              What Is Dr Doom? (In Plain English)
+            <p className="ot-section-eyebrow">SYSTEM OVERVIEW &amp; DIAGNOSTICS</p>
+            <h2 id="guide-what-heading" className="ot-page-title">
+              How Dr Doom Works &amp; Live API Health
             </h2>
-            <p className="nb-card-sub">
-              Kubernetes Graceful Shutdown Experimentation + Flagsmith Feature Flags + Regression
-              Replay
+            <p className="ot-card-sub">
+              Kubernetes Graceful Shutdown Experimentation · Flagsmith Feature Flags · Minimal
+              Regression Replay
             </p>
           </div>
-          <span className="nb-badge nb-badge-ok">NO SECRETS IN BROWSER</span>
+          <span className="ot-badge ot-badge-ok">ZERO SECRETS IN BROWSER</span>
         </div>
 
-        <p style={{ margin: 0 }}>
-          When Kubernetes rolls out a new version of an app, it kills the old container. If the old
-          container exits too early, users with active HTTP requests see sudden errors.{" "}
-          <strong>Dr Doom</strong> lets Flagsmith decide how the old pod shuts down at{" "}
-          <code className="nb-code-inline">preStop</code>, counts every saved vs dropped request
-          truthfully, and shrinks failures into small reproducible CI tests.
+        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "13px" }}>
+          When Kubernetes rolls out a new pod version, the old container must stop cleanly without
+          cutting off active HTTP/1.1 clients. <strong style={{ color: "var(--text-primary)" }}>Dr Doom</strong>{" "}
+          lets Flagsmith pick the shutdown strategy at <code className="ot-code-inline">preStop</code>,
+          counts saved, dropped, and unobserved requests truthfully, and reduces failures into minimal
+          deterministic CI tests.
         </p>
 
-        <div className="nb-glossary-grid">
-          <div className="nb-glossary-item">
+        <div className="ot-glossary-grid">
+          <div className="ot-glossary-item">
             <strong>Live Sandbox (:8001)</strong>
             <span>
-              Runs Area A&apos;s real aiohttp service locally in ~1 s so you can flip manual
-              switches and test all 4 modes safely.
+              Runs Area A&apos;s real aiohttp service locally (~1 s time-scaled) so you can flip
+              manual switches and verify HTTP 409 kill-switch blocking safely.
             </span>
           </div>
-          <div className="nb-glossary-item">
+          <div className="ot-glossary-item">
             <strong>Shared API (:8000)</strong>
             <span>
-              Read-only FastAPI backend serving recorded kind rollouts and C06 experiment results to
-              both this UI and the main Doomsday UI.
+              Read-only FastAPI v1 backend serving recorded kind rollouts and C06 experiment results
+              to both this Obsidian Telemetry UI and the main UI.
             </span>
           </div>
-          <div className="nb-glossary-item">
+          <div className="ot-glossary-item">
             <strong>CLI (`doom`)</strong>
             <span>
-              Five developer commands: inspect, rehearse, compare, replay, and watch.
+              Five developer commands: <code className="ot-code-inline">inspect</code>,{" "}
+              <code className="ot-code-inline">rehearse</code>,{" "}
+              <code className="ot-code-inline">compare</code>,{" "}
+              <code className="ot-code-inline">replay</code>, and{" "}
+              <code className="ot-code-inline">watch</code>.
             </span>
           </div>
-          <div className="nb-glossary-item">
-            <strong>Truthful Metrics</strong>
+          <div className="ot-glossary-item">
+            <strong>Truthful Telemetry</strong>
             <span>
-              Completed, Failed, and Unobserved are always kept apart; synthetic &amp; sandbox runs
-              are always explicitly tagged.
+              Completed, Failed, and Unobserved are strictly separated; synthetic fixtures and
+              sandbox runs are explicitly badged everywhere.
             </span>
           </div>
         </div>
       </section>
 
       {/* 2. Live API & Sandbox Diagnostics */}
-      <section className="nb-card" aria-labelledby="api-health-heading">
-        <div className="nb-card-head">
+      <section className="ot-card" aria-labelledby="api-health-heading">
+        <div className="ot-card-head">
           <div>
-            <h2 id="api-health-heading" className="nb-card-title">
-              Live API &amp; Switch Sandbox Health
+            <p className="ot-section-eyebrow">PROXY &amp; CONTRACT HEALTH</p>
+            <h2 id="api-health-heading" className="ot-card-title">
+              Endpoint Telemetry (:8000 &amp; :8001)
             </h2>
-            <p className="nb-card-sub">
-              Proxy: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001
+            <p className="ot-card-sub">
+              Vite proxy routes: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001
             </p>
           </div>
           <button
             type="button"
-            className="nb-btn"
+            className="ot-btn ot-btn-secondary"
             disabled={probing}
             onClick={() => void handleProbePost()}
           >
-            {probing ? "Testing..." : "Test POST /api/v1/runs (Expect 501)"}
+            {probing ? "Probing..." : "Test POST /api/v1/runs (Expect 501)"}
           </button>
         </div>
 
-        <div className="table-wrapper" tabIndex={0} role="region" aria-label="Endpoint health table">
-          <table className="nb-table">
+        <div className="ot-table-wrapper" tabIndex={0} role="region" aria-label="Endpoint health">
+          <table className="ot-table">
             <thead>
               <tr>
                 <th scope="col">Endpoint</th>
@@ -154,11 +160,11 @@ export default function SystemGuidePanel({
             <tbody>
               <tr>
                 <td style={colLabel("Endpoint")}>
-                  <code className="nb-code-inline">GET /dev-api/health</code>
+                  <code className="ot-code-inline">GET /dev-api/health</code>
                 </td>
                 <td style={colLabel("Purpose")}>Local manual feature-switch sandbox (:8001)</td>
                 <td style={colLabel("Status")}>
-                  <span className={`nb-badge ${devHealth?.ok ? "nb-badge-ok" : "nb-badge-warn"}`}>
+                  <span className={`ot-badge ${devHealth?.ok ? "ot-badge-ok" : "ot-badge-warn"}`}>
                     {devHealth?.ok ? "200 ONLINE" : "OFFLINE (PREVIEW)"}
                   </span>
                 </td>
@@ -168,11 +174,11 @@ export default function SystemGuidePanel({
               </tr>
               <tr>
                 <td style={colLabel("Endpoint")}>
-                  <code className="nb-code-inline">GET /health</code>
+                  <code className="ot-code-inline">GET /health</code>
                 </td>
                 <td style={colLabel("Purpose")}>Shared FastAPI liveness (:8000)</td>
                 <td style={colLabel("Status")}>
-                  <span className={`nb-badge ${health?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                  <span className={`ot-badge ${health?.ok ? "ot-badge-ok" : "ot-badge-fail"}`}>
                     {health?.ok ? "200 OK" : health ? health.error : "LOADING"}
                   </span>
                 </td>
@@ -182,11 +188,11 @@ export default function SystemGuidePanel({
               </tr>
               <tr>
                 <td style={colLabel("Endpoint")}>
-                  <code className="nb-code-inline">GET /api/v1/runs</code>
+                  <code className="ot-code-inline">GET /api/v1/runs</code>
                 </td>
                 <td style={colLabel("Purpose")}>Recorded rollout run summaries (:8000)</td>
                 <td style={colLabel("Status")}>
-                  <span className={`nb-badge ${runs?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                  <span className={`ot-badge ${runs?.ok ? "ot-badge-ok" : "ot-badge-fail"}`}>
                     {runs?.ok
                       ? `200 OK (${runs.data.runs.length} runs)`
                       : runs
@@ -200,11 +206,11 @@ export default function SystemGuidePanel({
               </tr>
               <tr>
                 <td style={colLabel("Endpoint")}>
-                  <code className="nb-code-inline">GET /api/v1/results</code>
+                  <code className="ot-code-inline">GET /api/v1/results</code>
                 </td>
                 <td style={colLabel("Purpose")}>C06 experiment results payload (:8000)</td>
                 <td style={colLabel("Status")}>
-                  <span className={`nb-badge ${results?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                  <span className={`ot-badge ${results?.ok ? "ot-badge-ok" : "ot-badge-fail"}`}>
                     {results?.ok
                       ? `200 OK (${results.data.protocol_version})`
                       : results
@@ -218,16 +224,16 @@ export default function SystemGuidePanel({
               </tr>
               <tr>
                 <td style={colLabel("Endpoint")}>
-                  <code className="nb-code-inline">POST /api/v1/runs</code>
+                  <code className="ot-code-inline">POST /api/v1/runs</code>
                 </td>
-                <td style={colLabel("Purpose")}>Read-only contract check (expects 501)</td>
+                <td style={colLabel("Purpose")}>Read-only contract check (expects HTTP 501)</td>
                 <td style={colLabel("Status")}>
                   {probeResult ? (
                     <span
-                      className={`nb-badge ${
+                      className={`ot-badge ${
                         !probeResult.ok && probeResult.status === 501
-                          ? "nb-badge-ok"
-                          : "nb-badge-warn"
+                          ? "ot-badge-ok"
+                          : "ot-badge-warn"
                       }`}
                     >
                       {!probeResult.ok
@@ -235,7 +241,7 @@ export default function SystemGuidePanel({
                         : "200"}
                     </span>
                   ) : (
-                    <span className="nb-badge">NOT TESTED</span>
+                    <span className="ot-badge">NOT TESTED</span>
                   )}
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -247,12 +253,12 @@ export default function SystemGuidePanel({
         </div>
       </section>
 
-      {/* 3. Progressive Disclosures: Team Ownership & Commands */}
-      <details className="nb-disclosure">
-        <summary>Team Areas (A–D) &amp; What Each Owner Built</summary>
-        <div className="nb-disclosure-body">
-          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Team areas">
-            <table className="nb-table">
+      {/* 3. Progressive Disclosures */}
+      <details className="ot-disclosure">
+        <summary>Team Ownership Matrix (Areas A–D)</summary>
+        <div className="ot-disclosure-body">
+          <div className="ot-table-wrapper" tabIndex={0} role="region" aria-label="Team areas">
+            <table className="ot-table">
               <thead>
                 <tr>
                   <th scope="col">Area</th>
@@ -269,7 +275,7 @@ export default function SystemGuidePanel({
                     </td>
                     <td style={colLabel("Owner")}>{a.owner}</td>
                     <td style={colLabel("Folders")}>
-                      <code className="nb-code-inline">{a.folders}</code>
+                      <code className="ot-code-inline">{a.folders}</code>
                     </td>
                     <td style={colLabel("Implemented")}>{a.done}</td>
                   </tr>
@@ -280,10 +286,10 @@ export default function SystemGuidePanel({
         </div>
       </details>
 
-      <details className="nb-disclosure">
+      <details className="ot-disclosure">
         <summary>Quick Local Commands (Copy-Paste)</summary>
-        <div className="nb-disclosure-body">
-          <pre className="nb-pre">{`make api
+        <div className="ot-disclosure-body">
+          <pre className="ot-terminal">{`make api
 make -C simple_web_testing simpleUI
 make -C simple_web_testing test
 make -C simple_web_testing build`}</pre>

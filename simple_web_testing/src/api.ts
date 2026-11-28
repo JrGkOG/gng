@@ -611,3 +611,78 @@ export function describeRunVerdict(run: RunRecord): PlainVerdict {
     tone: "warn",
   };
 }
+
+export interface RunsTelemetryAggregate {
+  totalRuns: number;
+  scorableRuns: number;
+  zeroDropRuns: number;
+  runsWithDrops: number;
+  runsWithUnobserved: number;
+  zeroDropRate: number | null;
+  totalRequests: number;
+  totalCompleted: number;
+  totalFailed: number;
+  totalUnobserved: number;
+  requestSurvivalRate: number | null;
+  worstDropRun: {
+    run_id: string;
+    requests_failed: number;
+    requests_total: number;
+    assigned_mode: string;
+  } | null;
+}
+
+export function aggregateRunsTelemetry(runs: RunSummary[]): RunsTelemetryAggregate {
+  let scorableRuns = 0;
+  let zeroDropRuns = 0;
+  let runsWithDrops = 0;
+  let runsWithUnobserved = 0;
+  let totalRequests = 0;
+  let totalCompleted = 0;
+  let totalFailed = 0;
+  let totalUnobserved = 0;
+  let worstDropRun: RunsTelemetryAggregate["worstDropRun"] = null;
+
+  for (const r of runs) {
+    totalRequests += r.requests_total;
+    totalCompleted += r.requests_completed;
+    totalFailed += r.requests_failed;
+    totalUnobserved += r.requests_unobserved;
+
+    if (r.requests_total > 0) {
+      scorableRuns += 1;
+      if (r.requests_failed === 0 && r.requests_unobserved === 0) {
+        zeroDropRuns += 1;
+      }
+    }
+    if (r.requests_failed > 0) {
+      runsWithDrops += 1;
+      if (!worstDropRun || r.requests_failed > worstDropRun.requests_failed) {
+        worstDropRun = {
+          run_id: r.run_id,
+          requests_failed: r.requests_failed,
+          requests_total: r.requests_total,
+          assigned_mode: r.assigned_mode,
+        };
+      }
+    }
+    if (r.requests_unobserved > 0) {
+      runsWithUnobserved += 1;
+    }
+  }
+
+  return {
+    totalRuns: runs.length,
+    scorableRuns,
+    zeroDropRuns,
+    runsWithDrops,
+    runsWithUnobserved,
+    zeroDropRate: scorableRuns > 0 ? zeroDropRuns / scorableRuns : null,
+    totalRequests,
+    totalCompleted,
+    totalFailed,
+    totalUnobserved,
+    requestSurvivalRate: totalRequests > 0 ? totalCompleted / totalRequests : null,
+    worstDropRun,
+  };
+}

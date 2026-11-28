@@ -3,6 +3,7 @@ import exampleRunFixture from "../../runner/fixtures/run-record.example.json";
 import syntheticResultsFixture from "../../contracts/fixtures/results.synthetic.json";
 import {
   MODE_GUIDE,
+  aggregateRunsTelemetry,
   buildTimeline,
   computeRolloutClocks,
   computeRunMetrics,
@@ -426,5 +427,47 @@ describe("FastAPI v1 client helpers", () => {
     const blockedCmp = await triggerCompareAll(108);
     expect(blockedCmp.ok).toBe(false);
     if (!blockedCmp.ok) expect(blockedCmp.status).toBe(409);
+  });
+
+  it("aggregates runs telemetry truthfully without conflating failed and unobserved", () => {
+    const empty = aggregateRunsTelemetry([]);
+    expect(empty.totalRuns).toBe(0);
+    expect(empty.zeroDropRate).toBeNull();
+    expect(empty.requestSurvivalRate).toBeNull();
+    expect(empty.worstDropRun).toBeNull();
+
+    const agg = aggregateRunsTelemetry([
+      {
+        run_id: "clean-1",
+        state: "completed",
+        profile: "long_requests",
+        synthetic: false,
+        assigned_mode: "sleep_then_drain",
+        requests_total: 8,
+        requests_completed: 8,
+        requests_failed: 0,
+        requests_unobserved: 0,
+      },
+      {
+        run_id: "drop-1",
+        state: "completed",
+        profile: "long_requests",
+        synthetic: false,
+        assigned_mode: "none",
+        requests_total: 8,
+        requests_completed: 4,
+        requests_failed: 3,
+        requests_unobserved: 1,
+      },
+    ]);
+    expect(agg.totalRuns).toBe(2);
+    expect(agg.zeroDropRuns).toBe(1);
+    expect(agg.zeroDropRate).toBe(0.5);
+    expect(agg.totalCompleted).toBe(12);
+    expect(agg.totalFailed).toBe(3);
+    expect(agg.totalUnobserved).toBe(1);
+    expect(agg.requestSurvivalRate).toBe(0.75);
+    expect(agg.worstDropRun?.run_id).toBe("drop-1");
+    expect(agg.worstDropRun?.requests_failed).toBe(3);
   });
 });

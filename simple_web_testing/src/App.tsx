@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  aggregateRunsTelemetry,
   getDevHealth,
   getHealth,
   getManualFlags,
@@ -7,6 +8,7 @@ import {
   getRun,
   getRuns,
   getSandboxRuns,
+  triggerSandboxRun,
   type DevHealth,
   type Fetched,
   type HealthStatus,
@@ -18,9 +20,11 @@ import {
 } from "./api";
 import FeatureControlPanel from "./components/FeatureControlPanel";
 import ResultsPanel from "./components/ResultsPanel";
-import RunsPanel, { type CombinedRunItem } from "./components/RunsPanel";
+import RunDetailPanel from "./components/RunDetailPanel";
+import RunsListPanel, { type CombinedRunItem } from "./components/RunsListPanel";
+import Sidebar, { type NavItemDef, type TabId } from "./components/Sidebar";
 import SystemGuidePanel from "./components/SystemGuidePanel";
-import TopBar, { type TabDef, type TabId } from "./components/TopBar";
+import TopBar from "./components/TopBar";
 
 const POLL_INTERVAL_MS = 4000;
 
@@ -35,11 +39,14 @@ const DEFAULT_FLAGS: ManualFlagState = {
 };
 
 const TAB_TITLES: Record<TabId, string> = {
-  switches: "Feature Switches | Simple Testing UI | Dr Doom",
-  runs: "Runs & Timeline | Simple Testing UI | Dr Doom",
-  results: "Experiment Results | Simple Testing UI | Dr Doom",
-  guide: "How It Works & API | Simple Testing UI | Dr Doom",
+  switches: "Feature Switches | Dr Doom Obsidian Telemetry",
+  runs: "Runs List | Dr Doom Obsidian Telemetry",
+  detail: "Run Detail & Timeline | Dr Doom Obsidian Telemetry",
+  results: "Strategy Results | Dr Doom Obsidian Telemetry",
+  guide: "System & API | Dr Doom Obsidian Telemetry",
 };
+
+const TAB_IDS: TabId[] = ["switches", "runs", "detail", "results", "guide"];
 
 function summarizeRecord(record: RunRecord): RunSummary {
   return {
@@ -68,10 +75,16 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [sharedRunDetail, setSharedRunDetail] = useState<Fetched<RunRecord> | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [globalNotice, setGlobalNotice] = useState<{
+    tone: "ok" | "warn" | "fail" | "info";
+    text: string;
+  } | null>(null);
 
   const panelRefs = useRef<Record<TabId, HTMLDivElement | null>>({
     switches: null,
     runs: null,
+    detail: null,
     results: null,
     guide: null,
   });
@@ -82,7 +95,7 @@ export default function App() {
 
   useEffect(() => {
     const cleanups: (() => void)[] = [];
-    (["switches", "runs", "results", "guide"] as TabId[]).forEach((tabId) => {
+    TAB_IDS.forEach((tabId) => {
       const node = panelRefs.current[tabId];
       if (!node) return;
       const handler = () => setActiveTab(tabId);
@@ -135,6 +148,8 @@ export default function App() {
     }
     return merged;
   }, [sandboxSummaries, runs]);
+
+  const aggregate = useMemo(() => aggregateRunsTelemetry(combinedRuns), [combinedRuns]);
 
   useEffect(() => {
     if (combinedRuns.length === 0) return;
@@ -189,7 +204,43 @@ export default function App() {
 
   const handleInspectRun = (runId: string) => {
     setSelectedRunId(runId);
-    setActiveTab("runs");
+    setActiveTab("detail");
+  };
+
+  const handleQuickTrigger = async () => {
+    if (!devHealth?.ok) {
+      setActiveTab("switches");
+      setGlobalNotice({
+        tone: "warn",
+        text: "Local sandbox bridge (:8001) is offline. Run `make -C simple_web_testing simpleUI` to execute live rollouts.",
+      });
+      return;
+    }
+    setQuickBusy(true);
+    setGlobalNotice(null);
+    const res = await triggerSandboxRun(108);
+    setQuickBusy(false);
+    if (res.ok) {
+      setFlags(res.data.flags);
+      handleSandboxRunCreated(res.data.record);
+      setSelectedRunId(res.data.record.run_id);
+      setActiveTab("detail");
+      setGlobalNotice({
+        tone: res.data.summary.requests_failed === 0 ? "ok" : "fail",
+        text: `Live rollout ${res.data.record.run_id} (${res.data.summary.assigned_mode}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
+      });
+    } else if (res.status === 409) {
+      setActiveTab("switches");
+      setGlobalNotice({
+        tone: "warn",
+        text: `BLOCKED BY KILL SWITCH (HTTP 409): ${res.error}`,
+      });
+    } else {
+      setGlobalNotice({
+        tone: "fail",
+        text: `Quick rollout failed: ${res.error}`,
+      });
+    }
   };
 
   const resolvedRunDetail: Fetched<RunRecord> | null = useMemo(() => {
@@ -205,104 +256,178 @@ export default function App() {
   const anySynthetic =
     combinedRuns.some((r) => r.synthetic) || (results?.ok ? results.data.synthetic : false);
 
-  const tabs: TabDef[] = [
-    { id: "switches", label: "1. Feature Switches" },
-    { id: "runs", label: "2. Runs & Timeline", count: String(combinedRuns.length) },
-    { id: "results", label: "3. Experiment Results", count: String(envCount) },
-    { id: "guide", label: "4. How It Works & API" },
+  const navItems: NavItemDef[] = [
+    {
+      id: "switches",
+      label: "Feature Switches",
+      badgeText: !flags.rehearsals_enabled ? "OFF" : devHealth?.ok ? "LIVE" : "PRV",
+      badgeTone: !flags.rehearsals_enabled ? "fail" : devHealth?.ok ? "ok" : "warn",
+    },
+    {
+      id: "runs",
+      label: "Runs List",
+      badgeText: String(combinedRuns.length),
+      badgeTone: "neutral",
+    },
+    {
+      id: "detail",
+      label: "Run Detail",
+      badgeText: selectedRunId ? "TRACE" : "IDLE",
+      badgeTone: selectedRunId ? "cyan" : "neutral",
+    },
+    {
+      id: "results",
+      label: "Strategy Results",
+      badgeText: `${envCount} ENV`,
+      badgeTone: "cyan",
+    },
+    {
+      id: "guide",
+      label: "System & API",
+      badgeText: health?.ok ? "OK" : "OFF",
+      badgeTone: health?.ok ? "ok" : "fail",
+    },
   ];
 
   const panelHiddenAttr = (id: TabId) =>
     activeTab === id ? undefined : ("until-found" as unknown as boolean);
 
   return (
-    <div className="app-shell">
+    <div className="ot-shell">
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
       </a>
 
-      <TopBar
-        tabs={tabs}
+      <Sidebar
+        items={navItems}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         health={health}
         devHealth={devHealth}
-        autoPoll={autoPoll}
-        onTogglePoll={() => setAutoPoll((v) => !v)}
-        onRefresh={handleManualRefresh}
-        lastUpdated={lastUpdated}
-        anySynthetic={anySynthetic}
+        flags={flags}
+        aggregate={aggregate}
       />
 
-      <main id="main-content" tabIndex={-1} className="nb-panels-grid">
-        <div
-          ref={(el) => {
-            panelRefs.current.switches = el;
-          }}
-          role="tabpanel"
-          aria-labelledby="tab-switches"
-          hidden={panelHiddenAttr("switches")}
-        >
-          <FeatureControlPanel
-            devHealth={devHealth}
-            flags={flags}
-            onFlagsChanged={setFlags}
-            onSandboxRunCreated={handleSandboxRunCreated}
-            onInspectRun={handleInspectRun}
-          />
-        </div>
+      <div className="ot-workspace">
+        <TopBar
+          health={health}
+          devHealth={devHealth}
+          flags={flags}
+          autoPoll={autoPoll}
+          onTogglePoll={() => setAutoPoll((v) => !v)}
+          onRefresh={handleManualRefresh}
+          onQuickTrigger={() => void handleQuickTrigger()}
+          quickBusy={quickBusy}
+          lastUpdated={lastUpdated}
+          anySynthetic={anySynthetic}
+        />
 
-        <div
-          ref={(el) => {
-            panelRefs.current.runs = el;
-          }}
-          role="tabpanel"
-          aria-labelledby="tab-runs"
-          hidden={panelHiddenAttr("runs")}
-        >
-          <RunsPanel
-            runs={combinedRuns}
-            selectedRunId={selectedRunId}
-            onSelectRun={setSelectedRunId}
-            runDetail={resolvedRunDetail}
-            onOpenSwitches={() => setActiveTab("switches")}
-          />
-        </div>
+        <main id="main-content" tabIndex={-1} className="ot-main">
+          {globalNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`ot-alert tone-${globalNotice.tone}`}
+              style={{ marginBlockEnd: "1rem" }}
+            >
+              <span>{globalNotice.text}</span>
+              <button
+                type="button"
+                className="ot-btn"
+                onClick={() => setGlobalNotice(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
-        <div
-          ref={(el) => {
-            panelRefs.current.results = el;
-          }}
-          role="tabpanel"
-          aria-labelledby="tab-results"
-          hidden={panelHiddenAttr("results")}
-        >
-          <ResultsPanel results={results} />
-        </div>
+          <div
+            ref={(el) => {
+              panelRefs.current.switches = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-switches"
+            hidden={panelHiddenAttr("switches")}
+          >
+            <FeatureControlPanel
+              devHealth={devHealth}
+              flags={flags}
+              onFlagsChanged={setFlags}
+              onSandboxRunCreated={handleSandboxRunCreated}
+              onInspectRun={handleInspectRun}
+            />
+          </div>
 
-        <div
-          ref={(el) => {
-            panelRefs.current.guide = el;
-          }}
-          role="tabpanel"
-          aria-labelledby="tab-guide"
-          hidden={panelHiddenAttr("guide")}
-        >
-          <SystemGuidePanel
-            health={health}
-            devHealth={devHealth}
-            runs={runs}
-            results={results}
-          />
-        </div>
-      </main>
+          <div
+            ref={(el) => {
+              panelRefs.current.runs = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-runs"
+            hidden={panelHiddenAttr("runs")}
+          >
+            <RunsListPanel
+              runs={combinedRuns}
+              selectedRunId={selectedRunId}
+              onInspectRun={handleInspectRun}
+              onOpenSwitches={() => setActiveTab("switches")}
+            />
+          </div>
 
-      <footer className="nb-footer">
-        <span>
-          Dr Doom — Simple Web Testing UI (Development Use Only · No Flagsmith Keys in Browser)
-        </span>
-        <span>Proxies: /api &rarr; :8000 · /dev-api &rarr; :8001</span>
-      </footer>
+          <div
+            ref={(el) => {
+              panelRefs.current.detail = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-detail"
+            hidden={panelHiddenAttr("detail")}
+          >
+            <RunDetailPanel
+              runs={combinedRuns}
+              selectedRunId={selectedRunId}
+              onSelectRun={setSelectedRunId}
+              runDetail={resolvedRunDetail}
+              onBackToList={() => setActiveTab("runs")}
+              onOpenSwitches={() => setActiveTab("switches")}
+            />
+          </div>
+
+          <div
+            ref={(el) => {
+              panelRefs.current.results = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-results"
+            hidden={panelHiddenAttr("results")}
+          >
+            <ResultsPanel results={results} />
+          </div>
+
+          <div
+            ref={(el) => {
+              panelRefs.current.guide = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-guide"
+            hidden={panelHiddenAttr("guide")}
+          >
+            <SystemGuidePanel
+              health={health}
+              devHealth={devHealth}
+              runs={runs}
+              results={results}
+            />
+          </div>
+        </main>
+
+        <footer className="ot-footer">
+          <span>
+            Dr Doom — Simple Web Testing UI (Obsidian Telemetry · Development Use Only · No
+            Flagsmith Keys in Browser)
+          </span>
+          <span>Proxies: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001</span>
+        </footer>
+      </div>
     </div>
   );
 }

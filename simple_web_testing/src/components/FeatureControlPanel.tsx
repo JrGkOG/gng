@@ -77,14 +77,16 @@ export default function FeatureControlPanel({
   const activeGuide = MODE_GUIDE[flags.shutdown_mode];
 
   const applyPatch = async (
-    patch: Partial<Pick<
-      ManualFlagState,
-      | "rehearsals_enabled"
-      | "shutdown_mode"
-      | "prestop_sleep_seconds"
-      | "drain_timeout_seconds"
-      | "profile"
-    >>,
+    patch: Partial<
+      Pick<
+        ManualFlagState,
+        | "rehearsals_enabled"
+        | "shutdown_mode"
+        | "prestop_sleep_seconds"
+        | "drain_timeout_seconds"
+        | "profile"
+      >
+    >,
   ) => {
     const optimistic: ManualFlagState = {
       ...flags,
@@ -108,11 +110,11 @@ export default function FeatureControlPanel({
       setStatusBanner({
         tone: res.data.rehearsals_enabled ? "info" : "warn",
         text: res.data.rehearsals_enabled
-          ? `Manual flag saved (rev ${res.data.revision}): mode=${res.data.shutdown_mode}, sleep=${res.data.prestop_sleep_seconds}s, drain=${res.data.drain_timeout_seconds}s.`
-          : `Kill switch turned OFF (rev ${res.data.revision}): new rollouts are now blocked until you switch it back ON.`,
+          ? `Flag state saved (rev ${res.data.revision}): mode=${res.data.shutdown_mode}, sleep=${res.data.prestop_sleep_seconds}s, drain=${res.data.drain_timeout_seconds}s.`
+          : `Kill switch flipped OFF (rev ${res.data.revision}): new rollouts are blocked with HTTP 409 until switched back ON.`,
       });
     } else {
-      setStatusBanner({ tone: "fail", text: `Could not save switch: ${res.error}` });
+      setStatusBanner({ tone: "fail", text: `Could not update switch: ${res.error}` });
     }
   };
 
@@ -128,7 +130,7 @@ export default function FeatureControlPanel({
     setBusyAction("single");
     setStatusBanner({
       tone: "info",
-      text: `Running real local HTTP/1.1 rollout under ${flags.shutdown_mode} (${flags.profile})...`,
+      text: `Executing local HTTP/1.1 rollout under ${flags.shutdown_mode} (${flags.profile})...`,
     });
     const res = await triggerSandboxRun(108);
     setBusyAction(null);
@@ -138,8 +140,8 @@ export default function FeatureControlPanel({
       onSandboxRunCreated(res.data.record);
       const s = res.data.summary;
       setStatusBanner({
-        tone: s.requests_failed === 0 ? "ok" : "fail",
-        text: `Live rollout complete (${s.assigned_mode}): ${s.requests_completed}/${s.requests_total} saved, ${s.requests_failed} dropped.`,
+        tone: s.requests_failed === 0 && s.requests_unobserved === 0 ? "ok" : "fail",
+        text: `Live rollout complete (${s.assigned_mode}): ${s.requests_completed}/${s.requests_total} saved, ${s.requests_failed} dropped, ${s.requests_unobserved} unobserved.`,
       });
     } else if (res.status === 409) {
       setStatusBanner({
@@ -165,7 +167,7 @@ export default function FeatureControlPanel({
     setBusyAction("compare");
     setStatusBanner({
       tone: "info",
-      text: `Comparing all 4 shutdown modes live on the exact same ${flags.profile} workload (~4 seconds)...`,
+      text: `Running all 4 shutdown strategies live against the exact same ${flags.profile} workload (~4 seconds)...`,
     });
     const res = await triggerCompareAll(108);
     setBusyAction(null);
@@ -179,7 +181,7 @@ export default function FeatureControlPanel({
       const broken = res.data.comparisons.find((c) => c.mode === "none")?.summary;
       setStatusBanner({
         tone: "ok",
-        text: `All 4 modes finished live: none dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}, while sleep_then_drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
+        text: `4-mode comparison finished: none dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}, while sleep_then_drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
       });
     } else if (res.status === 409) {
       setStatusBanner({
@@ -197,81 +199,103 @@ export default function FeatureControlPanel({
   const lastVerdict = lastRun ? describeRunVerdict(lastRun) : null;
 
   return (
-    <div className="nb-panel-inner">
-      {/* 1. Plain-English 3-Step Intro */}
-      <section className="nb-story-grid" aria-label="How Dr Doom works in three steps">
-        <article className="nb-story-step">
-          <span className="nb-story-num" aria-hidden="true">
-            1
+    <div className="ot-panel-stack">
+      {/* Page Header */}
+      <div className="ot-card ot-card-surface1">
+        <div className="ot-card-head" style={{ borderBlockEnd: 0, paddingBlockEnd: 0 }}>
+          <div>
+            <p className="ot-section-eyebrow">INTERACTIVE CHAOS CONTROL · LOCAL DEV SANDBOX</p>
+            <h2 className="ot-page-title">Manual Feature-Flag Switchboard</h2>
+            <p className="ot-card-sub">
+              Flip shutdown flags manually, run real local HTTP/1.1 rollouts in ~1 second, and see
+              immediately which strategy drops active requests vs saves 100%.
+            </p>
+          </div>
+          <span className={`ot-badge ${bridgeOnline ? "ot-badge-ok" : "ot-badge-warn"}`}>
+            {bridgeOnline ? `SANDBOX :8001 LIVE · REV ${flags.revision}` : "PREVIEW ONLY"}
           </span>
-          <h3>A Pod Gets Replaced</h3>
-          <p>
-            During a Kubernetes deploy, the old container must shut down while real HTTP requests
-            are still running inside it.
-          </p>
-        </article>
-        <article className="nb-story-step">
-          <span className="nb-story-num" aria-hidden="true">
-            2
-          </span>
-          <h3>Switch the Strategy</h3>
-          <p>
-            Use the manual feature switches below to pick how the old pod shuts down — or flip the
-            kill switch OFF to block new runs.
-          </p>
-        </article>
-        <article className="nb-story-step">
-          <span className="nb-story-num" aria-hidden="true">
-            3
-          </span>
-          <h3>See Saved vs Dropped</h3>
-          <p>
-            Run a live local HTTP/1.1 test in ~1 second and see immediately which mode drops user
-            requests and which saves 100%.
-          </p>
-        </article>
-      </section>
+        </div>
+
+        {/* Plain-English 3-Step Explainer */}
+        <div className="ot-story-grid" aria-label="How Dr Doom works in three steps">
+          <article className="ot-story-step">
+            <div className="ot-story-step-head">
+              <span className="ot-story-num" aria-hidden="true">
+                1
+              </span>
+              <h3>A Pod Gets Replaced</h3>
+            </div>
+            <p>
+              During a Kubernetes rollout, the old container must shut down while real HTTP/1.1
+              requests are still in flight.
+            </p>
+          </article>
+          <article className="ot-story-step">
+            <div className="ot-story-step-head">
+              <span className="ot-story-num" aria-hidden="true">
+                2
+              </span>
+              <h3>Flip the Strategy Switch</h3>
+            </div>
+            <p>
+              Toggle <code className="ot-code-inline">rehearsals_enabled</code> or choose any of the
+              4 <code className="ot-code-inline">shutdown_mode</code> flags below — zero Flagsmith
+              keys needed.
+            </p>
+          </article>
+          <article className="ot-story-step">
+            <div className="ot-story-step-head">
+              <span className="ot-story-num" aria-hidden="true">
+                3
+              </span>
+              <h3>Inspect Saved vs Dropped</h3>
+            </div>
+            <p>
+              Compare all 4 strategies side-by-side or drill into any run&apos;s pod timeline and
+              per-request glyph trace.
+            </p>
+          </article>
+        </div>
+      </div>
 
       {!bridgeOnline && (
-        <div className="nb-alert" role="note">
+        <div className="ot-alert" role="note">
           <span>
-            <strong>[PREVIEW MODE]</strong> The local feature-switch sandbox bridge (
-            <code className="nb-code-inline">:8001</code>) is not running. Start both the UI and
-            sandbox together with{" "}
-            <code className="nb-code-inline">make -C simple_web_testing simpleUI</code> to execute
-            live rollout tests when you flip switches.
+            <strong>[PREVIEW MODE]</strong> The local sandbox bridge (
+            <code className="ot-code-inline">:8001</code>) is offline. Run{" "}
+            <code className="ot-code-inline">make -C simple_web_testing simpleUI</code> to execute
+            real HTTP/1.1 rollouts when you flip switches.
           </span>
         </div>
       )}
 
-      {/* 2. Manual Feature-Flag Switch Form */}
-      <section className="nb-card" aria-labelledby={formHeadingId}>
-        <div className="nb-card-head">
+      {/* Main Feature-Flag Control Form */}
+      <section className="ot-card" aria-labelledby={formHeadingId}>
+        <div className="ot-card-head">
           <div>
-            <h2 id={formHeadingId} className="nb-card-title">
-              Manual Feature-Flag Switcher (Dev Sandbox)
+            <h2 id={formHeadingId} className="ot-card-title">
+              Feature Flags &amp; Shutdown Timing Controls
             </h2>
-            <p className="nb-card-sub">
-              Local testing switches only · zero Flagsmith keys in browser · runs Area A&apos;s real
-              aiohttp service locally (time-scaled)
+            <p className="ot-card-sub">
+              Runs Area A&apos;s real aiohttp service locally (time-scaled{" "}
+              {devHealth?.ok ? `${devHealth.data.time_scale}x` : "0.05x"}) · zero Flagsmith secrets
+              in browser
             </p>
           </div>
-          <span className={`nb-badge ${bridgeOnline ? "nb-badge-ok" : "nb-badge-warn"}`}>
-            {bridgeOnline ? `LIVE SANDBOX · REV ${flags.revision}` : "PREVIEW ONLY"}
-          </span>
+          <span className="ot-badge ot-badge-cyan">NO CLOUD KEYS</span>
         </div>
 
         <form
-          className="nb-form"
+          className="ot-form"
           action="/dev-api/run"
           method="POST"
           aria-labelledby={formHeadingId}
           onSubmit={handleRunSingle}
         >
           {/* Kill Switch: rehearsals_enabled */}
-          <div className={`nb-killswitch-row ${flags.rehearsals_enabled ? "" : "is-off"}`}>
+          <div className={`ot-killswitch-row ${flags.rehearsals_enabled ? "" : "is-off"}`}>
             <div>
-              <label htmlFor={killSwitchId} className="nb-switch-label">
+              <label htmlFor={killSwitchId} className="ot-switch-label">
                 <input
                   id={killSwitchId}
                   name="rehearsals_enabled"
@@ -280,32 +304,32 @@ export default function FeatureControlPanel({
                   onChange={(e) => void applyPatch({ rehearsals_enabled: e.target.checked })}
                   aria-describedby={killHelpId}
                   role={nativeSwitch ? undefined : "switch"}
-                  className={nativeSwitch ? undefined : "nb-switch-fallback"}
+                  className={nativeSwitch ? undefined : "ot-switch-fallback"}
                   {...({ switch: "" } as Record<string, string>)}
                 />
                 <span>
-                  Kill Switch: <code className="nb-code-inline">rehearsals_enabled</code>
+                  Kill Switch: <code className="ot-code-inline">rehearsals_enabled</code>
                 </span>
               </label>
-              <p id={killHelpId} className="nb-hint">
+              <p id={killHelpId} className="ot-hint" style={{ marginBlockStart: "0.3rem" }}>
                 {flags.rehearsals_enabled
-                  ? "ON — New rollout tests are allowed. Flip OFF to verify that the gate blocks new runs immediately."
-                  : "OFF — Gate is closed! Clicking Run below will be refused (HTTP 409) until you flip this switch back ON."}
+                  ? "ON — New rollout tests are allowed. Flip OFF to verify the stop gate refuses new runs with HTTP 409."
+                  : "OFF — Stop gate is active! Triggering any rollout returns HTTP 409 gate_disabled until flipped back ON."}
               </p>
             </div>
             <span
-              className={`nb-badge ${flags.rehearsals_enabled ? "nb-badge-ok" : "nb-badge-fail"}`}
+              className={`ot-badge ${flags.rehearsals_enabled ? "ot-badge-ok" : "ot-badge-fail"}`}
             >
-              {flags.rehearsals_enabled ? "ON · ALLOWED" : "OFF · BLOCKED"}
+              {flags.rehearsals_enabled ? "ON · ALLOWED" : "OFF · BLOCKED (409)"}
             </span>
           </div>
 
-          {/* 4-Way Shutdown Strategy Radio Group */}
-          <fieldset className="nb-fieldset">
-            <legend className="nb-legend">
-              1. Pick Shutdown Strategy (shutdown_mode feature flag)
+          {/* 1. Shutdown Mode 4-Way Switch */}
+          <fieldset className="ot-fieldset">
+            <legend className="ot-legend">
+              1. Shutdown Strategy Flag (shutdown_mode)
             </legend>
-            <div className="nb-mode-grid">
+            <div className="ot-mode-grid">
               {MODE_ORDER.map((modeId) => {
                 const info = MODE_GUIDE[modeId];
                 const selected = flags.shutdown_mode === modeId;
@@ -314,7 +338,7 @@ export default function FeatureControlPanel({
                   <label
                     key={modeId}
                     htmlFor={radioId}
-                    className={`nb-mode-option ${selected ? "is-selected" : ""}`}
+                    className={`ot-mode-option tone-${info.tone} ${selected ? "is-selected" : ""}`}
                   >
                     <input
                       id={radioId}
@@ -325,12 +349,12 @@ export default function FeatureControlPanel({
                       onChange={() => void applyPatch({ shutdown_mode: modeId })}
                       className="visually-hidden"
                     />
-                    <div className="nb-mode-option-head">
-                      <span className="nb-mode-radio-dot">{info.label}</span>
-                      <span className={`nb-badge nb-badge-${info.tone}`}>{info.riskTag}</span>
+                    <div className="ot-mode-option-head">
+                      <span className="ot-radio-dot">{info.label}</span>
+                      <span className={`ot-badge ot-badge-${info.tone}`}>{info.riskTag}</span>
                     </div>
-                    <p className="nb-mode-desc">{info.plainEnglish}</p>
-                    <p className="nb-mode-impact">
+                    <p className="ot-mode-desc">{info.plainEnglish}</p>
+                    <p className="ot-mode-impact">
                       <strong>Users see:</strong> {info.whatHappensToUsers}
                     </p>
                   </label>
@@ -339,21 +363,23 @@ export default function FeatureControlPanel({
             </div>
           </fieldset>
 
-          {/* Traffic Profile Radio Group */}
-          <fieldset className="nb-fieldset">
-            <legend className="nb-legend">2. Pick Simulated Traffic Profile</legend>
-            <div className="nb-radio-inline">
+          {/* 2. Workload Profile Switch */}
+          <fieldset className="ot-fieldset">
+            <legend className="ot-legend">2. Simulated Workload Profile</legend>
+            <div className="ot-radio-inline">
               {(
                 [
                   {
                     id: "long_requests" as ProfileName,
                     title: "Long Requests (2–20 s jobs)",
-                    desc: "Best for seeing the difference clearly: slow requests fail under none and prestop_sleep, but survive sleep_then_drain.",
+                    badge: "HIGH CONTRAST",
+                    desc: "Shows the clearest difference: slow requests drop under none & prestop_sleep, but finish cleanly under sleep_then_drain.",
                   },
                   {
                     id: "short_api" as ProfileName,
                     title: "Short API Calls (150–450 ms)",
-                    desc: "Fast JSON endpoints: none and drain_then_exit can drop/reject traffic while prestop_sleep and sleep_then_drain succeed.",
+                    badge: "FAST JSON",
+                    desc: "Fast API bursts: none & drain_then_exit risk late-arrival resets while prestop_sleep & sleep_then_drain stay clean.",
                   },
                 ] as const
               ).map((item) => {
@@ -363,7 +389,7 @@ export default function FeatureControlPanel({
                   <label
                     key={item.id}
                     htmlFor={radioId}
-                    className={`nb-mode-option ${selected ? "is-selected" : ""}`}
+                    className={`ot-mode-option tone-info ${selected ? "is-selected" : ""}`}
                   >
                     <input
                       id={radioId}
@@ -374,22 +400,25 @@ export default function FeatureControlPanel({
                       onChange={() => void applyPatch({ profile: item.id })}
                       className="visually-hidden"
                     />
-                    <span className="nb-mode-radio-dot">{item.title}</span>
-                    <p className="nb-mode-impact">{item.desc}</p>
+                    <div className="ot-mode-option-head">
+                      <span className="ot-radio-dot">{item.title}</span>
+                      <span className="ot-badge ot-badge-cyan">{item.badge}</span>
+                    </div>
+                    <p className="ot-mode-impact">{item.desc}</p>
                   </label>
                 );
               })}
             </div>
           </fieldset>
 
-          {/* Timing Sliders */}
-          <fieldset className="nb-fieldset">
-            <legend className="nb-legend">3. Tune Shutdown Timings (Optional)</legend>
-            <div className="nb-slider-grid">
-              <div className="nb-slider-field">
-                <div className="nb-slider-head">
-                  <label htmlFor={sleepId}>PreStop Sleep (0–15 s)</label>
-                  <span className="nb-slider-value">{flags.prestop_sleep_seconds} s</span>
+          {/* 3. Timing Sliders */}
+          <fieldset className="ot-fieldset">
+            <legend className="ot-legend">3. Tune Graceful Shutdown Timers</legend>
+            <div className="ot-slider-grid">
+              <div className="ot-slider-field">
+                <div className="ot-slider-head">
+                  <label htmlFor={sleepId}>PreStop Sleep Window (0–15 s)</label>
+                  <span className="ot-slider-value">{flags.prestop_sleep_seconds} s</span>
                 </div>
                 <input
                   id={sleepId}
@@ -402,23 +431,23 @@ export default function FeatureControlPanel({
                   disabled={!activeGuide.usesSleep}
                   aria-valuetext={`${flags.prestop_sleep_seconds} seconds`}
                   aria-describedby={sleepHelpId}
-                  className="nb-slider"
+                  className="ot-slider"
                   style={sliderStyle(0, 15, flags.prestop_sleep_seconds)}
                   onChange={(e) =>
                     void applyPatch({ prestop_sleep_seconds: Number(e.target.value) })
                   }
                 />
-                <p id={sleepHelpId} className="nb-hint">
+                <p id={sleepHelpId} className="ot-hint">
                   {activeGuide.usesSleep
-                    ? "Keeps the pod alive after Kubernetes starts stopping it so load balancers stop sending new requests."
-                    : `Not used by ${flags.shutdown_mode} (switch to prestop_sleep or sleep_then_drain to adjust).`}
+                    ? "Holds pod alive during endpoint deregistration so kube-proxy stops routing new requests."
+                    : `Inactive under ${flags.shutdown_mode} (select prestop_sleep or sleep_then_drain).`}
                 </p>
               </div>
 
-              <div className="nb-slider-field">
-                <div className="nb-slider-head">
+              <div className="ot-slider-field">
+                <div className="ot-slider-head">
                   <label htmlFor={drainId}>Graceful Drain Timeout (0–25 s)</label>
-                  <span className="nb-slider-value">{flags.drain_timeout_seconds} s</span>
+                  <span className="ot-slider-value">{flags.drain_timeout_seconds} s</span>
                 </div>
                 <input
                   id={drainId}
@@ -431,72 +460,72 @@ export default function FeatureControlPanel({
                   disabled={!activeGuide.usesDrain}
                   aria-valuetext={`${flags.drain_timeout_seconds} seconds`}
                   aria-describedby={drainHelpId}
-                  className="nb-slider"
+                  className="ot-slider"
                   style={sliderStyle(0, 25, flags.drain_timeout_seconds)}
                   onChange={(e) =>
                     void applyPatch({ drain_timeout_seconds: Number(e.target.value) })
                   }
                 />
-                <p id={drainHelpId} className="nb-hint">
+                <p id={drainHelpId} className="ot-hint">
                   {activeGuide.usesDrain
-                    ? "Maximum extra time after SIGTERM to let requests already inside the pod finish cleanly."
-                    : `Not used by ${flags.shutdown_mode} (switch to drain_then_exit or sleep_then_drain to adjust).`}
+                    ? "Max window after SIGTERM to send Connection: close and finish in-flight requests."
+                    : `Inactive under ${flags.shutdown_mode} (select drain_then_exit or sleep_then_drain).`}
                 </p>
               </div>
             </div>
           </fieldset>
 
-          {/* Live Step Preview */}
+          {/* 4-Phase Pipeline Preview */}
           <div>
-            <p className="nb-hint" style={{ marginBlockEnd: "0.45rem" }}>
-              <strong>What happens when you trigger a rollout with your current switches:</strong>
+            <p className="ot-label-sm" style={{ marginBlockEnd: "0.45rem" }}>
+              EXECUTION PIPELINE PREVIEW FOR CURRENT SWITCH STATE
             </p>
-            <div className="nb-step-strip">
-              <div className="nb-step-box is-active">
-                <strong>Step 1 · Traffic</strong>
+            <div className="ot-step-strip">
+              <div className="ot-step-box is-active">
+                <strong>Phase 1 · Traffic</strong>
                 <span>
                   {flags.profile === "long_requests"
-                    ? "8 requests (up to 20 s)"
-                    : "12 fast API requests"}
+                    ? "8 concurrent jobs (up to 20 s)"
+                    : "12 rapid API calls (150–450 ms)"}
                 </span>
               </div>
-              <div className={`nb-step-box ${activeGuide.usesSleep ? "is-active" : "is-skipped"}`}>
-                <strong>Step 2 · PreStop Sleep</strong>
+              <div className={`ot-step-box ${activeGuide.usesSleep ? "is-active" : "is-skipped"}`}>
+                <strong>Phase 2 · PreStop Sleep</strong>
                 <span>
                   {activeGuide.usesSleep
-                    ? `Waits ${flags.prestop_sleep_seconds} s before SIGTERM`
-                    : "Skipped (0 s)"}
+                    ? `Sleeps ${flags.prestop_sleep_seconds} s before SIGTERM`
+                    : "Skipped (0 s propagation wait)"}
                 </span>
               </div>
-              <div className={`nb-step-box ${activeGuide.usesDrain ? "is-active" : "is-skipped"}`}>
-                <strong>Step 3 · Drain</strong>
+              <div className={`ot-step-box ${activeGuide.usesDrain ? "is-active" : "is-skipped"}`}>
+                <strong>Phase 3 · Connection Drain</strong>
                 <span>
                   {activeGuide.usesDrain
-                    ? `Finishes active work (up to ${flags.drain_timeout_seconds} s)`
-                    : "Skipped (hard kills active work)"}
+                    ? `Drains active work (up to ${flags.drain_timeout_seconds} s)`
+                    : "Skipped (hard-exits on SIGTERM)"}
                 </span>
               </div>
-              <div className="nb-step-box">
-                <strong>Step 4 · Outcome</strong>
+              <div className="ot-step-box">
+                <strong>Phase 4 · Expected Risk</strong>
                 <span>{activeGuide.riskTag}</span>
               </div>
             </div>
           </div>
 
-          {/* Primary & Secondary Run Buttons */}
-          <div className="nb-action-row">
+          {/* Primary & Secondary Action Buttons */}
+          <div className="ot-action-row">
             <button
               type="submit"
-              className="nb-btn nb-btn-primary nb-btn-lg"
+              className="ot-btn ot-btn-primary ot-btn-lg"
               disabled={busyAction !== null}
             >
               {busyAction === "single"
-                ? "Running Live Rollout..."
-                : `Run Live Test (${flags.shutdown_mode})`}
+                ? "Executing Live Rollout..."
+                : `Run Live Rollout (${flags.shutdown_mode})`}
             </button>
             <button
               type="button"
-              className="nb-btn nb-btn-lg"
+              className="ot-btn ot-btn-secondary ot-btn-lg"
               disabled={busyAction !== null}
               onClick={() => void handleCompareAll()}
             >
@@ -507,11 +536,7 @@ export default function FeatureControlPanel({
           </div>
 
           {statusBanner && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={`nb-alert ${statusBanner.tone === "fail" ? "nb-alert-danger" : ""}`}
-            >
+            <div role="status" aria-live="polite" className={`ot-alert tone-${statusBanner.tone}`}>
               <span>
                 <strong>[{statusBanner.tone.toUpperCase()}]</strong> {statusBanner.text}
               </span>
@@ -520,77 +545,108 @@ export default function FeatureControlPanel({
         </form>
       </section>
 
-      {/* 3. Latest Single Live Result */}
+      {/* Latest Live Run Verdict */}
       {lastRun && lastVerdict && (
-        <section className={`nb-verdict-banner tone-${lastVerdict.tone}`} aria-live="polite">
+        <section className={`ot-verdict-banner tone-${lastVerdict.tone}`} aria-live="polite">
           <div>
-            <p className="nb-verdict-title">{lastVerdict.headline}</p>
-            <p className="nb-verdict-detail">
-              {lastVerdict.detail} (Local dev sandbox run{" "}
-              <code className="nb-code-inline">{lastRun.run_id}</code>)
+            <p className="ot-verdict-title">{lastVerdict.headline}</p>
+            <p className="ot-verdict-detail">
+              {lastVerdict.detail} · Sandbox Run{" "}
+              <code className="ot-code-inline">{lastRun.run_id}</code>
             </p>
           </div>
           <button
             type="button"
-            className="nb-btn"
+            className="ot-btn ot-btn-secondary"
             onClick={() => onInspectRun(lastRun.run_id)}
           >
-            Inspect Full Timeline &rarr;
+            View Timeline &amp; Trace &rarr;
           </button>
         </section>
       )}
 
-      {/* 4. Side-by-Side 4-Mode Comparison Cards */}
+      {/* Side-by-Side 4-Mode Comparison Grid */}
       {comparisonRows.length > 0 && (
-        <section className="nb-card" aria-labelledby="compare-all-heading">
-          <div className="nb-card-head">
+        <section className="ot-card" aria-labelledby="compare-all-heading">
+          <div className="ot-card-head">
             <div>
-              <h2 id="compare-all-heading" className="nb-card-title">
-                Live 4-Mode Comparison ({flags.profile})
+              <p className="ot-section-eyebrow">LIVE LOCAL HTTP/1.1 BENCHMARK</p>
+              <h2 id="compare-all-heading" className="ot-card-title">
+                4-Mode Comparison ({flags.profile})
               </h2>
-              <p className="nb-card-sub">
-                Exact same requests sent to all 4 shutdown strategies in real local HTTP/1.1 runs
+              <p className="ot-card-sub">
+                Identical workload replayed against all 4 strategies on Area A&apos;s real aiohttp
+                service
               </p>
             </div>
-            <span className="nb-badge nb-badge-warn">LOCAL DEV SANDBOX · SIMULATED TRAFFIC</span>
+            <span className="ot-badge ot-badge-warn">LOCAL DEV SANDBOX · SIMULATED TRAFFIC</span>
           </div>
 
-          <div className="nb-compare-grid">
+          <div className="ot-compare-grid">
             {comparisonRows.map((row) => {
               const s = row.summary;
-              const savedPct =
+              const okPct =
                 s.requests_total > 0 ? Math.round((s.requests_completed / s.requests_total) * 100) : 0;
+              const failPct =
+                s.requests_total > 0 ? Math.round((s.requests_failed / s.requests_total) * 100) : 0;
+              const unobsPct = Math.max(0, 100 - okPct - failPct);
               const zeroDrops = s.requests_failed === 0 && s.requests_unobserved === 0;
               const guide = MODE_GUIDE[row.mode];
+
               return (
                 <article
                   key={row.mode}
-                  className={`nb-compare-card ${zeroDrops ? "tone-ok" : "tone-fail"}`}
+                  className={`ot-strategy-card ${zeroDrops ? "tone-ok" : "tone-fail"}`}
                 >
-                  <div className="nb-mode-option-head">
-                    <strong>{guide.label}</strong>
-                    <span className={`nb-badge ${zeroDrops ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                  <div className="ot-mode-option-head">
+                    <strong className="mono" style={{ fontSize: "13px" }}>
+                      {row.mode}
+                    </strong>
+                    <span className={`ot-badge ${zeroDrops ? "ot-badge-ok" : "ot-badge-fail"}`}>
                       {zeroDrops ? "0 DROPPED" : `${s.requests_failed} DROPPED`}
                     </span>
                   </div>
-                  <div
-                    className="nb-progress-track"
-                    role="img"
-                    aria-label={`${savedPct}% requests saved (${s.requests_completed} of ${s.requests_total})`}
-                  >
-                    <div className="nb-progress-fill" style={{ width: `${savedPct}%` }} />
+
+                  <div className="ot-kpi-value-row">
+                    <span
+                      className="ot-kpi-value"
+                      style={{
+                        fontSize: "24px",
+                        color: zeroDrops ? "var(--emerald)" : "var(--crimson-bright)",
+                      }}
+                    >
+                      {okPct}%
+                    </span>
+                    <span className="ot-kpi-delta">
+                      {s.requests_completed}/{s.requests_total} saved
+                    </span>
                   </div>
-                  <p className="nb-hint">
-                    <strong>{s.requests_completed}</strong> saved ·{" "}
-                    <strong>{s.requests_failed}</strong> dropped ·{" "}
-                    <strong>{s.requests_unobserved}</strong> unknown ({savedPct}%)
+
+                  <div
+                    className="ot-stacked-bar"
+                    role="img"
+                    aria-label={`${s.requests_completed} saved, ${s.requests_failed} dropped, ${s.requests_unobserved} unobserved`}
+                  >
+                    <div className="ot-bar-seg-ok" style={{ inlineSize: `${okPct}%` }} />
+                    <div className="ot-bar-seg-fail" style={{ inlineSize: `${failPct}%` }} />
+                    <div className="ot-bar-seg-warn" style={{ inlineSize: `${unobsPct}%` }} />
+                  </div>
+
+                  <p className="ot-hint">
+                    Saved <strong>{s.requests_completed}</strong> · Dropped{" "}
+                    <strong>{s.requests_failed}</strong> · Unknown{" "}
+                    <strong>{s.requests_unobserved}</strong>
                   </p>
+                  <p className="ot-hint" style={{ fontSize: "11.5px" }}>
+                    {guide.role}
+                  </p>
+
                   <button
                     type="button"
-                    className="nb-btn"
+                    className="ot-btn ot-btn-secondary"
                     onClick={() => onInspectRun(row.record.run_id)}
                   >
-                    Inspect Run
+                    View Timeline &amp; Trace &rarr;
                   </button>
                 </article>
               );
@@ -599,16 +655,16 @@ export default function FeatureControlPanel({
         </section>
       )}
 
-      {/* 5. Progressive Disclosure: Active Manual Flag JSON */}
-      <details className="nb-disclosure">
-        <summary>Inspect Active Manual Flag JSON (Local Sandbox · Zero Secrets)</summary>
-        <div className="nb-disclosure-body">
-          <p className="nb-hint">
-            Stored locally in git-ignored{" "}
-            <code className="nb-code-inline">artifacts/dev_sandbox/manual_flags.json</code>. Never
-            touches Flagsmith cloud or commits secrets.
+      {/* Progressive Disclosure: Active Manual Flag JSON */}
+      <details className="ot-disclosure">
+        <summary>Active Manual Flag State JSON (Local Sandbox · Zero Secrets)</summary>
+        <div className="ot-disclosure-body">
+          <p className="ot-hint">
+            Persisted locally in git-ignored{" "}
+            <code className="ot-code-inline">artifacts/dev_sandbox/manual_flags.json</code>. Never
+            sends requests to Flagsmith cloud or stores secrets in Git or the browser.
           </p>
-          <pre className="nb-pre">{JSON.stringify(flags, null, 2)}</pre>
+          <pre className="ot-terminal">{JSON.stringify(flags, null, 2)}</pre>
         </div>
       </details>
     </div>

@@ -9,10 +9,10 @@ VENV ?= $(ROOT_DIR)/.venv
 DEMO_RUNS := $(ROOT_DIR)/artifacts/demo/runs
 
 help:
-	@echo "Dr Doom — Simple Web Testing UI (Neo-Brutalism, development/testing use)"
+	@echo "Dr Doom — Simple Web Testing UI (Obsidian Telemetry, development/testing use)"
 	@echo ""
 	@echo "  make -C simple_web_testing setup        Install npm dependencies"
-	@echo "  make -C simple_web_testing simpleUI     Start the Neo-Brutalist UI on :$(PORT) + live feature-switch sandbox on :$(DEV_API_PORT)"
+	@echo "  make -C simple_web_testing simpleUI     Start the Obsidian Telemetry UI on :$(PORT) + live feature-switch sandbox on :$(DEV_API_PORT)"
 	@echo "  make -C simple_web_testing dev          Alias for simpleUI"
 	@echo "  make -C simple_web_testing dev-control  Start only the local feature-switch sandbox bridge on :$(DEV_API_PORT)"
 	@echo "  make -C simple_web_testing test         Run Vitest UI tests and Python dev-sandbox tests"

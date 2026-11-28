@@ -19,98 +19,144 @@ interface ResultsPanelProps {
 const colLabel = (label: string): CSSProperties =>
   ({ "--col-label": `"${label}"` }) as CSSProperties;
 
+function StrategyPhaseChips({ mode }: { mode: string }) {
+  const guide = mode in MODE_GUIDE ? MODE_GUIDE[mode as ShutdownModeName] : null;
+  if (!guide) return null;
+  return (
+    <div className="ot-phase-chips" aria-label="Shutdown execution sequence">
+      <span className={`ot-phase-chip ${guide.usesSleep ? "is-active" : ""}`}>
+        {guide.usesSleep ? "preStop Sleep" : "No Sleep"}
+      </span>
+      <span className="ot-phase-chip">SIGTERM</span>
+      <span className={`ot-phase-chip ${guide.usesDrain ? "is-active" : ""}`}>
+        {guide.usesDrain ? "Connection Drain" : "Hard Exit"}
+      </span>
+    </div>
+  );
+}
+
 function EnvironmentCard({ env }: { env: EnvironmentResult }) {
   const selected = env.decision.selected_mode;
   const reasonText = REASON_LABELS[env.decision.reason] ?? env.decision.reason;
-  const verdictTone =
-    env.srm_warning
-      ? "fail"
-      : selected && selected !== "prestop_sleep"
-        ? "ok"
-        : "warn";
+  const verdictTone = env.srm_warning
+    ? "fail"
+    : selected && selected !== "prestop_sleep"
+      ? "ok"
+      : "warn";
 
   return (
-    <article className="nb-card" aria-labelledby={`env-${env.environment}`}>
-      <div className={`nb-verdict-banner tone-${verdictTone}`} style={{ boxShadow: "none" }}>
+    <article className="ot-card" aria-labelledby={`env-${env.environment}`}>
+      {/* Winner / Decision Hero Banner */}
+      <div className={`ot-verdict-banner tone-${verdictTone}`}>
         <div>
-          <p className="nb-verdict-title" id={`env-${env.environment}`}>
-            {env.environment} ({env.profile}) &rarr;{" "}
-            {selected ? `WINNER: ${selected}` : "NO WINNER SELECTED YET"}
+          <p className="ot-section-eyebrow" style={{ marginBlockEnd: "0.25rem" }}>
+            ENVIRONMENT: {env.environment} · PROFILE: {env.profile}
           </p>
-          <p className="nb-verdict-detail">
-            {reasonText} · Label: <strong>{env.decision.label}</strong>
+          <p className="ot-verdict-title" id={`env-${env.environment}`}>
+            {selected ? `RECOMMENDED WINNER: ${selected}` : "INCONCLUSIVE — NO WINNER SELECTED"}
+          </p>
+          <p className="ot-verdict-detail">
+            {reasonText} · Decision Label: <strong>{env.decision.label}</strong>
           </p>
         </div>
-        <span className={`nb-badge ${env.srm_warning ? "nb-badge-fail" : "nb-badge-ok"}`}>
+        <span className={`ot-badge ${env.srm_warning ? "ot-badge-fail" : "ot-badge-ok"}`}>
           {env.srm_warning ? "SRM WARNING" : "TRAFFIC SPLIT OK"}
         </span>
       </div>
 
       {env.arms.length === 0 ? (
-        <div className="nb-alert" role="note">
+        <div className="ot-alert" role="note">
           <span>
-            No scored runs recorded in <code className="nb-code-inline">{env.environment}</code>{" "}
-            yet (floor: 50 valid runs per strategy).
+            No scored runs recorded in <code className="ot-code-inline">{env.environment}</code>{" "}
+            yet (minimum sample floor: 50 valid runs per arm).
           </span>
         </div>
       ) : (
         <>
-          {/* Simple Visual Strategy Cards */}
-          <div className="nb-compare-grid">
+          {/* 3-Column Strategy Comparison Cards */}
+          <div className="ot-compare-grid">
             {env.arms.map((arm) => {
               const rate = conversionRate(arm);
               const pct = rate !== null ? Math.round(rate * 100) : 0;
               const guide =
                 arm.mode in MODE_GUIDE ? MODE_GUIDE[arm.mode as ShutdownModeName] : null;
               const isWinner = selected === arm.mode;
+              const tone = isWinner ? "ok" : guide?.tone === "fail" ? "fail" : "";
+
               return (
-                <article
-                  key={arm.mode}
-                  className={`nb-compare-card ${isWinner ? "tone-ok" : ""}`}
-                >
-                  <div className="nb-mode-option-head">
-                    <strong>{guide ? guide.label : arm.mode}</strong>
-                    <span className={`nb-badge ${isWinner ? "nb-badge-ok" : "nb-badge-info"}`}>
-                      {isWinner ? "SELECTED" : arm.role.toUpperCase()}
+                <article key={arm.mode} className={`ot-strategy-card ${tone ? `tone-${tone}` : ""}`}>
+                  <div className="ot-mode-option-head">
+                    <strong className="mono" style={{ fontSize: "13px" }}>
+                      {arm.mode}
+                    </strong>
+                    <span
+                      className={`ot-badge ${isWinner ? "ot-badge-ok" : "ot-badge-cyan"}`}
+                    >
+                      {isWinner ? "WINNER" : arm.role.toUpperCase()}
                     </span>
                   </div>
+
+                  <div className="ot-kpi-value-row">
+                    <span
+                      className="ot-kpi-value"
+                      style={{
+                        fontSize: "26px",
+                        color: isWinner ? "var(--emerald)" : "var(--text-primary)",
+                      }}
+                    >
+                      {formatPct(rate)}
+                    </span>
+                    <span className="ot-kpi-delta">
+                      {arm.conversions}/{arm.valid_runs} zero-drop
+                    </span>
+                  </div>
+
                   <div
-                    className="nb-progress-track"
+                    className="ot-meter-track"
                     role="img"
                     aria-label={`${pct}% zero-drop runs (${arm.conversions} of ${arm.valid_runs})`}
                   >
-                    <div className="nb-progress-fill" style={{ width: `${pct}%` }} />
+                    <div
+                      className={`ot-meter-fill ${isWinner ? "" : "tone-cyan"}`}
+                      style={{ inlineSize: `${pct}%` }}
+                    />
                   </div>
-                  <p className="nb-hint">
-                    <strong>
-                      {arm.conversions} / {arm.valid_runs}
-                    </strong>{" "}
-                    zero-drop rollouts ({formatPct(rate)})
-                  </p>
-                  <p className="nb-hint">
-                    Win prob vs control:{" "}
-                    <strong>{formatPct(arm.native.win_probability_vs_control)}</strong> · Over 60 s:{" "}
-                    <strong>{formatPct(arm.guardrail_over_60s_rate)}</strong> · Excluded:{" "}
-                    <strong>{excludedTotal(arm)}</strong>
-                  </p>
+
+                  <StrategyPhaseChips mode={arm.mode} />
+
+                  <dl className="ot-kv-list" style={{ fontSize: "11.5px" }}>
+                    <dt>Win Prob vs Control</dt>
+                    <dd>{formatPct(arm.native.win_probability_vs_control)}</dd>
+                    <dt>Lift Interval</dt>
+                    <dd>{formatLiftInterval(arm.native.lift_interval)}</dd>
+                    <dt>Over-60 s Guardrail</dt>
+                    <dd>{formatPct(arm.guardrail_over_60s_rate)}</dd>
+                    <dt>Excluded Runs</dt>
+                    <dd>{excludedTotal(arm)}</dd>
+                  </dl>
+
+                  {guide && (
+                    <p className="ot-hint" style={{ fontSize: "11.5px" }}>
+                      {guide.plainEnglish}
+                    </p>
+                  )}
                 </article>
               );
             })}
           </div>
 
           {/* Progressive Disclosure: Full 14-Column Statistical & Exclusions Breakdown */}
-          <details className="nb-disclosure">
+          <details className="ot-disclosure">
             <summary>
-              Full Statistical &amp; Exclusion Breakdown ({env.arms.length} arms · 5 exclusion
-              categories)
+              Full C06 §7 Statistical &amp; 5-Category Exclusion Table ({env.arms.length} arms)
             </summary>
-            <div className="nb-disclosure-body">
-              <dl className="kv-list">
+            <div className="ot-disclosure-body">
+              <dl className="ot-kv-list">
                 <dt>Native Stats Source</dt>
                 <dd>{env.provenance.native}</dd>
                 <dt>Guardrail Source</dt>
                 <dd>{env.provenance.guardrail}</dd>
-                <dt>Pairwise Comparison</dt>
+                <dt>Pairwise Check</dt>
                 <dd>
                   {env.pairwise.computed
                     ? `P(A beats B) = ${formatPct(env.pairwise.p_a_beats_b)}`
@@ -120,12 +166,12 @@ function EnvironmentCard({ env }: { env: EnvironmentResult }) {
               </dl>
 
               <div
-                className="table-wrapper"
+                className="ot-table-wrapper"
                 tabIndex={0}
                 role="region"
                 aria-label={`${env.environment} arm metrics`}
               >
-                <table className="nb-table">
+                <table className="ot-table">
                   <thead>
                     <tr>
                       <th scope="col">Strategy</th>
@@ -147,7 +193,7 @@ function EnvironmentCard({ env }: { env: EnvironmentResult }) {
                         Over 60 s
                       </th>
                       <th scope="col" className="num">
-                        Excl: Total
+                        Excl Total
                       </th>
                       <th scope="col" className="num">
                         Fallback
@@ -170,7 +216,7 @@ function EnvironmentCard({ env }: { env: EnvironmentResult }) {
                     {env.arms.map((arm) => (
                       <tr key={arm.mode}>
                         <td style={colLabel("Strategy")}>
-                          <code className="nb-code-inline">{arm.mode}</code>
+                          <code className="ot-code-inline">{arm.mode}</code>
                         </td>
                         <td style={colLabel("Role")}>{arm.role}</td>
                         <td className="num" style={colLabel("Valid")}>
@@ -185,13 +231,13 @@ function EnvironmentCard({ env }: { env: EnvironmentResult }) {
                         <td className="num" style={colLabel("Win Prob")}>
                           {formatPct(arm.native.win_probability_vs_control)}
                         </td>
-                        <td style={colLabel("Lift Interval")}>
+                        <td className="mono" style={colLabel("Lift Interval")}>
                           {formatLiftInterval(arm.native.lift_interval)}
                         </td>
                         <td className="num" style={colLabel("Over 60 s")}>
                           {formatPct(arm.guardrail_over_60s_rate)}
                         </td>
-                        <td className="num" style={colLabel("Excl: Total")}>
+                        <td className="num" style={colLabel("Excl Total")}>
                           {excludedTotal(arm)}
                         </td>
                         <td className="num" style={colLabel("Fallback")}>
@@ -237,57 +283,62 @@ export default function ResultsPanel({ results }: ResultsPanelProps) {
   };
 
   return (
-    <div className="nb-panel-inner">
-      {/* Plain-English Glossary First */}
-      <section className="nb-card" aria-labelledby="glossary-heading">
-        <div className="nb-card-head">
+    <div className="ot-panel-stack">
+      {/* Header + Plain-English Guardrail & Decision Glossary */}
+      <section className="ot-card ot-card-surface1" aria-labelledby="results-heading">
+        <div className="ot-card-head" style={{ borderBlockEnd: 0, paddingBlockEnd: 0 }}>
           <div>
-            <h2 id="glossary-heading" className="nb-card-title">
-              How to Read Experiment Results (Plain English)
+            <p className="ot-section-eyebrow">STRATEGY BENCHMARKING &amp; GUARDRAIL CRITERIA</p>
+            <h2 id="results-heading" className="ot-page-title">
+              Experiment Results &amp; Decision Guardrails
             </h2>
-            <p className="nb-card-sub">
-              Every metric from Flagsmith &amp; the runner ledger explained in one sentence
+            <p className="ot-card-sub">
+              Statistical comparison from Flagsmith &amp; the runner ledger with transparent sample
+              floor, 60 s guardrail, and exclusion rules
             </p>
           </div>
           {data && (
-            <span className={`nb-badge ${data.synthetic ? "nb-badge-warn" : "nb-badge-ok"}`}>
+            <span className={`ot-badge ${data.synthetic ? "ot-badge-warn" : "ot-badge-ok"}`}>
               {data.synthetic ? "SYNTHETIC FIXTURE" : `MEASURED · ${data.protocol_version}`}
             </span>
           )}
         </div>
 
-        <div className="nb-glossary-grid">
-          <div className="nb-glossary-item">
-            <strong>Zero-Drop Rollout</strong>
-            <span>A rollout counts as a win ONLY if 100% of offered requests finished HTTP 200.</span>
+        <div className="ot-glossary-grid" aria-label="Decision and guardrail criteria">
+          <div className="ot-glossary-item">
+            <strong>Zero-Drop Conversion</strong>
+            <span>A rollout scores as a win ONLY if 100% of offered requests completed HTTP 200.</span>
           </div>
-          <div className="nb-glossary-item">
-            <strong>Win Probability (&ge; 95%)</strong>
-            <span>Flagsmith&apos;s statistical confidence that a strategy beats the control.</span>
+          <div className="ot-glossary-item">
+            <strong>Win Confidence (&ge; 95%)</strong>
+            <span>Minimum Flagsmith statistical win probability &amp; sample floor (50 runs/arm).</span>
           </div>
-          <div className="nb-glossary-item">
-            <strong>Over-60 s Rate (Guardrail)</strong>
-            <span>Share of rollouts slower than 60 seconds; winning modes cannot regress speed.</span>
+          <div className="ot-glossary-item">
+            <strong>Over-60 s Speed Guardrail</strong>
+            <span>Rollouts exceeding 60 s flag a regression; slow winners are withheld.</span>
           </div>
-          <div className="nb-glossary-item">
-            <strong>SRM &amp; Exclusions</strong>
-            <span>Bad/fallback/mismatched runs are counted transparently — never silently dropped.</span>
+          <div className="ot-glossary-item">
+            <strong>SRM &amp; 5 Exclusions</strong>
+            <span>
+              Fallback, timing warning, mode mismatch, evidence, and delivery errors are counted
+              explicitly — never silently dropped.
+            </span>
           </div>
         </div>
       </section>
 
       {!results && (
-        <div className="nb-card">
-          <p className="nb-hint">Loading experiment results from /api/v1/results...</p>
-        </div>
+        <section className="ot-card">
+          <p className="ot-hint">Loading experiment results from GET /api/v1/results...</p>
+        </section>
       )}
 
       {results && !results.ok && (
-        <div className="nb-alert nb-alert-danger" role="alert">
+        <div className="ot-alert tone-fail" role="alert">
           <span>
             <strong>[RESULTS UNAVAILABLE]</strong>{" "}
-            <code className="nb-code-inline">GET /api/v1/results</code> returned {results.error}.
-            Start the shared API with <code className="nb-code-inline">make api</code>.
+            <code className="ot-code-inline">GET /api/v1/results</code> returned {results.error}.
+            Start the shared API with <code className="ot-code-inline">make api</code>.
           </span>
         </div>
       )}
@@ -295,11 +346,11 @@ export default function ResultsPanel({ results }: ResultsPanelProps) {
       {data && (
         <>
           {data.synthetic && (
-            <div className="nb-alert" role="note">
+            <div className="ot-alert" role="note">
               <span>
-                <strong>[SYNTHETIC FIXTURE · NOT REAL RESULTS]</strong> These numbers come from{" "}
-                <code className="nb-code-inline">contracts/fixtures/results.synthetic.json</code>{" "}
-                while the live Flagsmith scored batch is pending.
+                <strong>[SYNTHETIC FIXTURE · NOT MEASURED RESULTS]</strong> Loaded from{" "}
+                <code className="ot-code-inline">contracts/fixtures/results.synthetic.json</code>{" "}
+                while a scored Flagsmith batch is pending.
               </span>
             </div>
           )}
@@ -308,15 +359,15 @@ export default function ResultsPanel({ results }: ResultsPanelProps) {
             <EnvironmentCard key={env.environment} env={env} />
           ))}
 
-          <details className="nb-disclosure">
-            <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
-            <div className="nb-disclosure-body">
-              <div className="nb-action-row">
-                <button type="button" className="nb-btn" onClick={handleDownload}>
+          <details className="ot-disclosure">
+            <summary>Raw Experiment Results JSON Terminal ({data.protocol_version})</summary>
+            <div className="ot-disclosure-body">
+              <div className="ot-action-row">
+                <button type="button" className="ot-btn ot-btn-secondary" onClick={handleDownload}>
                   Download Results JSON
                 </button>
               </div>
-              <pre className="nb-pre">{JSON.stringify(data, null, 2)}</pre>
+              <pre className="ot-terminal">{JSON.stringify(data, null, 2)}</pre>
             </div>
           </details>
         </>
