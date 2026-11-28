@@ -57,7 +57,7 @@ demo-offline:
 	@echo "Next: 'make api' and 'make web' in two terminals, then open http://localhost:5173"
 
 demo:
-	@test -f .env || { echo "Live route needs .env with FLAGSMITH_ENVIRONMENT_KEY (never commit it)"; exit 1; }
+	@grep -q "^FLAGSMITH_MANAGEMENT_API_KEY=." .env 2>/dev/null || { echo "Live route needs .env with FLAGSMITH_MANAGEMENT_API_KEY (never commit it); bootstrap adds FLAGSMITH_ENVIRONMENT_KEY"; exit 1; }
 	@test -f scripts/bootstrap_flagsmith.py || { echo "Live route waits on C's scripts/bootstrap_flagsmith.py"; exit 1; }
 	$(PY) scripts/bootstrap_flagsmith.py
 	$(MAKE) demo-offline
