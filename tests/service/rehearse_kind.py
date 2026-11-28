@@ -338,7 +338,10 @@ def build_live_flip_report(
         "both_evaluated_from_live_local_cache": both_live_local,
         "mode_changed": mode_changed,
         "revision_changed": revision_changed,
-        "flag_flip_verified": both_live_local and (mode_changed or revision_changed),
+        # A03 proof needs the applied mode itself to change on the next rollout. A new
+        # cache revision alone only shows the environment was edited (any flag, any
+        # identity), so it must not count as a verified flip on its own.
+        "flag_flip_verified": both_live_local and mode_changed and revision_changed,
         "rollout_1": {
             "old_pod_uid": rollout_1.get("old_pod_uid"),
             "applied_mode": r1_srv.get("applied_mode"),
@@ -591,8 +594,10 @@ def run(args: argparse.Namespace, *, keepalive_override: str | None = None) -> d
                 input(
                     f"\n[live-flip] Rollout 1 applied_mode={first_result['server_old_pod']['applied_mode']!r} "
                     f"(rev={first_result['server_old_pod']['cache_revision']}).\n"
-                    f"Now flip the Flagsmith flag for the running pod ({replacement_uid}), wait >=10s for refresh, "
-                    "and press Enter to trigger Rollout 2 without redeploying... "
+                    f"Now flip the Flagsmith flag for the running pod ({replacement_uid}) so THIS identity "
+                    f"({args.identity}) gets a different shutdown_mode (an identity override is the reliable way; "
+                    "editing the control value may not move an identity bucketed into another variant). "
+                    "Wait >=10s for refresh, then press Enter to trigger Rollout 2 without redeploying... "
                 )
             elif wait_s > 0:
                 print(
