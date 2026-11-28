@@ -1,98 +1,156 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import {
+  MODE_GUIDE,
   buildTimeline,
   computeRolloutClocks,
   computeRunMetrics,
+  describeRunVerdict,
   formatMs,
   formatPct,
   requestDurationMs,
   type Fetched,
   type RunRecord,
   type RunSummary,
+  type ShutdownModeName,
 } from "../api";
 
+export interface CombinedRunItem extends RunSummary {
+  origin: "shared_api" | "dev_sandbox";
+}
+
 interface RunsPanelProps {
-  runs: RunSummary[];
+  runs: CombinedRunItem[];
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
   runDetail: Fetched<RunRecord> | null;
+  onOpenSwitches: () => void;
 }
-
-type OutcomeFilter = "all" | "completed" | "failed" | "unobserved";
 
 const colLabel = (label: string): CSSProperties =>
   ({ "--col-label": `"${label}"` }) as CSSProperties;
+
+type OutcomeFilter = "all" | "completed" | "failed" | "unobserved";
 
 export default function RunsPanel({
   runs,
   selectedRunId,
   onSelectRun,
   runDetail,
+  onOpenSwitches,
 }: RunsPanelProps) {
-  const [filter, setFilter] = useState<OutcomeFilter>("all");
-  const [showRawJson, setShowRawJson] = useState(false);
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const run = runDetail?.ok ? runDetail.data : null;
-  const metrics = run ? computeRunMetrics(run) : null;
-  const clocks = run ? computeRolloutClocks(run.rollout) : null;
-  const timelineEntries = run ? buildTimeline(run) : [];
-  const oldPodSet = new Set(run?.rollout?.old_pod_uids ?? []);
+  const record = runDetail?.ok ? runDetail.data : null;
+  const metrics = useMemo(() => (record ? computeRunMetrics(record) : null), [record]);
+  const clocks = useMemo(
+    () => (record ? computeRolloutClocks(record.rollout) : null),
+    [record],
+  );
+  const verdict = useMemo(() => (record ? describeRunVerdict(record) : null), [record]);
+  const timeline = useMemo(() => (record ? buildTimeline(record) : []), [record]);
 
-  const filteredRequests = run
-    ? run.requests.filter((r) => filter === "all" || r.outcome === filter)
-    : [];
+  const filteredRequests = useMemo(() => {
+    if (!record) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return record.requests.filter((r) => {
+      if (outcomeFilter !== "all" && r.outcome !== outcomeFilter) return false;
+      if (!q) return true;
+      return (
+        r.request_id.toLowerCase().includes(q) ||
+        (r.error_kind ?? "").toLowerCase().includes(q) ||
+        (r.pod_uid ?? "").toLowerCase().includes(q) ||
+        String(r.http_status ?? "").includes(q)
+      );
+    });
+  }, [record, outcomeFilter, searchQuery]);
 
-  const downloadHref = run
-    ? `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(run, null, 2))}`
-    : undefined;
+  const handleDownloadJson = () => {
+    if (!record) return;
+    const blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `run-record-${record.run_id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const selectedOrigin = runs.find((r) => r.run_id === selectedRunId)?.origin;
+  const modeInfo =
+    record && record.assignment.assigned_mode in MODE_GUIDE
+      ? MODE_GUIDE[record.assignment.assigned_mode as ShutdownModeName]
+      : null;
 
   return (
     <div className="nb-panel-inner">
-      {/* Run Selector */}
-      <article className="nb-card">
-        <header>
-          <h2>Select a Run ({runs.length})</h2>
-          <span className="nb-badge nb-badge--info">GET /api/v1/runs/&#123;run_id&#125;</span>
-        </header>
+      {/* Run Selector Strip */}
+      <section className="nb-card" aria-labelledby="run-selector-heading">
+        <div className="nb-card-head">
+          <div>
+            <h2 id="run-selector-heading" className="nb-card-title">
+              Pick a Rollout Run to Inspect
+            </h2>
+            <p className="nb-card-sub">
+              Shows runs from your manual Feature Switches sandbox AND from the shared FastAPI :8000
+              backend
+            </p>
+          </div>
+          <button type="button" className="nb-btn nb-btn-primary" onClick={onOpenSwitches}>
+            + Run New Switch Test
+          </button>
+        </div>
 
         {runs.length === 0 ? (
-          <p className="mono">No runs available from API.</p>
+          <p className="nb-hint">
+            No runs loaded yet. Use the <strong>Feature Switches</strong> tab to run a live local
+            test, or start the shared backend with <code className="nb-code-inline">make api</code>.
+          </p>
         ) : (
-          <div className="run-selector-grid">
-            {runs.map((item) => {
-              const active = item.run_id === selectedRunId;
+          <div className="run-selector-list">
+            {runs.map((r) => {
+              const isSelected = r.run_id === selectedRunId;
+              const allSaved =
+                r.requests_total > 0 && r.requests_failed === 0 && r.requests_unobserved === 0;
               return (
                 <button
-                  key={item.run_id}
+                  key={r.run_id}
                   type="button"
                   className="run-select-btn"
-                  aria-pressed={active}
-                  onClick={() => onSelectRun(item.run_id)}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectRun(r.run_id)}
                 >
                   <div className="run-select-top">
+                    <span className="run-select-id">{r.run_id}</span>
+                    <span className={`nb-badge ${allSaved ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                      {allSaved ? "0 DROPPED" : `${r.requests_failed} DROPPED`}
+                    </span>
+                  </div>
+                  <div className="run-select-meta">
                     <span>
-                      {active ? "[ACTIVE] " : ""}
-                      {item.run_id}
-                    </span>
-                    <span className={`nb-badge ${item.synthetic ? "nb-badge--warn" : "nb-badge--info"}`}>
-                      {item.synthetic ? "SYNTHETIC" : "REAL"}
-                    </span>
-                  </div>
-                  <div className="mono" style={{ fontSize: "0.82rem" }}>
-                    {item.profile} · {item.assigned_mode} · state={item.state}
-                  </div>
-                  <div className="run-select-counts">
-                    <span className="nb-badge nb-badge--ok">OK: {item.requests_completed}</span>
-                    <span
-                      className={`nb-badge ${item.requests_failed > 0 ? "nb-badge--fail" : ""}`}
-                    >
-                      FAIL: {item.requests_failed}
+                      <strong>{r.assigned_mode}</strong> ({r.profile})
                     </span>
                     <span
-                      className={`nb-badge ${item.requests_unobserved > 0 ? "nb-badge--amber" : ""}`}
+                      className={`nb-badge ${
+                        r.origin === "dev_sandbox"
+                          ? "nb-badge-info"
+                          : r.synthetic
+                            ? "nb-badge-warn"
+                            : "nb-badge-ok"
+                      }`}
                     >
-                      UNOBS: {item.requests_unobserved}
+                      {r.origin === "dev_sandbox"
+                        ? "SANDBOX"
+                        : r.synthetic
+                          ? "FIXTURE"
+                          : "MEASURED"}
+                    </span>
+                  </div>
+                  <div className="run-select-meta">
+                    <span>
+                      Saved {r.requests_completed}/{r.requests_total} · Dropped {r.requests_failed}{" "}
+                      · Unknown {r.requests_unobserved}
                     </span>
                   </div>
                 </button>
@@ -100,538 +158,396 @@ export default function RunsPanel({
             })}
           </div>
         )}
-      </article>
+      </section>
+
+      {selectedRunId && !runDetail && (
+        <div className="nb-card">
+          <p className="nb-hint">Loading run {selectedRunId}...</p>
+        </div>
+      )}
 
       {runDetail && !runDetail.ok && (
-        <div className="nb-alert nb-alert--error" role="alert">
+        <div className="nb-alert nb-alert-danger" role="alert">
           <span>
-            <strong>[LOAD ERROR]</strong> Could not fetch run details:{" "}
-            <span className="mono">{runDetail.error}</span>
+            <strong>[LOAD ERROR]</strong> Could not load run{" "}
+            <code className="nb-code-inline">{selectedRunId}</code>: {runDetail.error}
           </span>
         </div>
       )}
 
-      {run && metrics && clocks && (
+      {record && metrics && clocks && verdict && (
         <>
-          {run.synthetic && (
+          {/* Source / Honesty Banner */}
+          {record.synthetic && (
             <div className="nb-alert" role="note">
               <span>
-                <strong>[SYNTHETIC FIXTURE]</strong> <code className="nb-code-inline">{run.run_id}</code>{" "}
-                is a schema fixture (<code className="nb-code-inline">synthetic: true</code>), not a
-                measured Kubernetes rollout.
+                <strong>[SYNTHETIC FIXTURE]</strong> Example data (not a measured rollout). Flip the
+                manual switches in Tab 1 or run <code className="nb-code-inline">make demo-offline</code>{" "}
+                for live measurements.
               </span>
             </div>
           )}
 
-          {/* Request Outcome & Latency KPI Strip */}
-          <div className="grid-kpi">
+          {selectedOrigin === "dev_sandbox" && (
+            <div className="nb-alert" role="note">
+              <span>
+                <strong>[LOCAL DEV SANDBOX · SIMULATED TRAFFIC]</strong> Executed locally on Area
+                A&apos;s aiohttp service with time-scaled sleeps so results return in ~1 second (not
+                a scored Kubernetes cluster run).
+              </span>
+            </div>
+          )}
+
+          {/* 1. Big Plain-English Verdict */}
+          <section className={`nb-verdict-banner tone-${verdict.tone}`}>
+            <div>
+              <p className="nb-verdict-title">{verdict.headline}</p>
+              <p className="nb-verdict-detail">
+                {verdict.detail}
+                {modeInfo ? ` — ${modeInfo.plainEnglish}` : ""}
+              </p>
+            </div>
+            <span className="nb-badge">
+              {record.assignment.assigned_mode} · {record.profile}
+            </span>
+          </section>
+
+          {/* 2. Simple 4-Card Summary (Human Words First!) */}
+          <section className="kpi-grid" aria-label="Plain-English run outcome summary">
             <article className="kpi-card">
-              <span className="kpi-label">Scheduled</span>
-              <span className="kpi-value num">{metrics.scheduled}</span>
-              <span className="kpi-hint">Seed {run.seed} ({run.profile})</span>
+              <div className="kpi-label">Saved Requests (Completed)</div>
+              <div className="kpi-value">
+                {metrics.completed} / {metrics.scheduled}
+              </div>
+              <div className="kpi-sub">
+                {formatPct(metrics.completionRate)} got a clean HTTP 200 OK
+              </div>
             </article>
-            <article className="kpi-card" style={{ background: "var(--green)" }}>
-              <span className="kpi-label">Completed</span>
-              <span className="kpi-value num">{metrics.completed}</span>
-              <span className="kpi-hint">Rate: {formatPct(metrics.completionRate)}</span>
+            <article className="kpi-card">
+              <div className="kpi-label">Dropped Requests (Failed)</div>
+              <div className="kpi-value">{metrics.failed}</div>
+              <div className="kpi-sub">
+                {metrics.failed === 0
+                  ? "Zero users saw an error"
+                  : `${formatPct(metrics.failureRate)} hit reset / timeout / 5xx`}
+              </div>
             </article>
-            <article
-              className="kpi-card"
-              style={{ background: metrics.failed > 0 ? "var(--red)" : "var(--surface)" }}
-            >
-              <span className="kpi-label">Confirmed Failed</span>
-              <span className="kpi-value num">{metrics.failed}</span>
-              <span className="kpi-hint">Rate: {formatPct(metrics.failureRate)}</span>
+            <article className="kpi-card">
+              <div className="kpi-label">Unknown Outcome (Unobserved)</div>
+              <div className="kpi-value">{metrics.unobserved}</div>
+              <div className="kpi-sub">Never assumed safe or failed</div>
             </article>
-            <article
-              className="kpi-card"
-              style={{ background: metrics.unobserved > 0 ? "var(--amber)" : "var(--surface)" }}
-            >
-              <span className="kpi-label">Unobserved</span>
-              <span className="kpi-value num">{metrics.unobserved}</span>
-              <span className="kpi-hint">Missing client/server outcome</span>
+            <article className="kpi-card">
+              <div className="kpi-label">Rollout Speed (60 s Limit)</div>
+              <div className="kpi-value">
+                {clocks.guardrailDurationMs !== null ? formatMs(clocks.guardrailDurationMs) : "N/A"}
+              </div>
+              <div className="kpi-sub">
+                {clocks.guardrailOver60s === null
+                  ? "No rollout timer recorded"
+                  : clocks.guardrailOver60s
+                    ? "OVER 60 s guardrail limit"
+                    : "PASS · within 60 s safety limit"}
+              </div>
             </article>
-            <article className="kpi-card" style={{ background: "var(--cyan)" }}>
-              <span className="kpi-label">Observed Latency (p50 / p95)</span>
-              <span className="kpi-value num" style={{ fontSize: "1.25rem" }}>
-                {metrics.latency.medianMs !== null
-                  ? `${metrics.latency.medianMs} / ${metrics.latency.p95Ms} ms`
-                  : "N/A"}
-              </span>
-              <span className="kpi-hint">
-                {metrics.latency.observedCount > 0
-                  ? `min ${metrics.latency.minMs} ms · max ${metrics.latency.maxMs} ms`
-                  : "No completed durations"}
-              </span>
-            </article>
-          </div>
+          </section>
 
-          {/* 3-Column Spec Summary: Assignment/Provenance + Dual Rollout Clocks + Client Settings */}
-          <div className="grid-2">
-            {/* Assignment & Applied Mode */}
-            <article className="nb-card">
-              <header>
-                <h3>Assignment, Applied Mode & Exclusions</h3>
-                {metrics.modeMatchesAssigned === true ? (
-                  <span className="nb-badge nb-badge--ok">[MATCH] Assigned == Applied</span>
-                ) : metrics.modeMatchesAssigned === false ? (
-                  <span className="nb-badge nb-badge--fail">[MISMATCH] Mode Differs</span>
-                ) : (
-                  <span className="nb-badge nb-badge--warn">[UNKNOWN] Applied Not Observed</span>
-                )}
-              </header>
-              <dl className="spec-grid">
-                <div className="spec-item">
-                  <dt>Run ID</dt>
-                  <dd>{run.run_id}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>State</dt>
-                  <dd>{run.state}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Identity</dt>
-                  <dd>{run.assignment.identity}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Assigned Mode</dt>
-                  <dd>{run.assignment.assigned_mode}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Applied Mode(s)</dt>
-                  <dd>{metrics.appliedModes.length > 0 ? metrics.appliedModes.join(", ") : "not observed"}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Exclusions</dt>
-                  <dd>{run.exclusions.length > 0 ? run.exclusions.join(", ") : "none"}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Errors</dt>
-                  <dd>{run.errors.length > 0 ? run.errors.join("; ") : "none"}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Error Kinds</dt>
-                  <dd>
-                    {Object.keys(metrics.errorKinds).length > 0
-                      ? Object.entries(metrics.errorKinds)
-                          .map(([k, v]) => `${k}:${v}`)
-                          .join(", ")
-                      : "none"}
-                  </dd>
-                </div>
-              </dl>
-            </article>
+          {/* 3. Visual Timeline Strip (See When Requests Ran vs Pod Shutdown) */}
+          <section className="nb-card" aria-labelledby="visual-timeline-heading">
+            <div className="nb-card-head">
+              <div>
+                <h2 id="visual-timeline-heading" className="nb-card-title">
+                  Visual Timeline: Requests vs Pod Shutdown
+                </h2>
+                <p className="nb-card-sub">
+                  Green bars finished safely · Red bars dropped during shutdown · Yellow bars have
+                  unknown timing
+                </p>
+              </div>
+              <span className="nb-badge">Total Span: {formatMs(metrics.maxTimelineMs)}</span>
+            </div>
 
-            {/* Two Rollout Clocks */}
-            <article className="nb-card">
-              <header>
-                <h3>Two Rollout Clocks (B06)</h3>
-                {clocks.guardrailOver60s === false ? (
-                  <span className="nb-badge nb-badge--ok">[PASS] Guardrail &le; 60 s</span>
-                ) : clocks.guardrailOver60s === true ? (
-                  <span className="nb-badge nb-badge--fail">[OVER] Guardrail &gt; 60 s</span>
-                ) : (
-                  <span className="nb-badge nb-badge--warn">[INCOMPLETE] Missing Clock</span>
-                )}
-              </header>
-              <dl className="spec-grid">
-                <div className="spec-item">
-                  <dt>Old Pod UID(s)</dt>
-                  <dd>{run.rollout?.old_pod_uids.join(", ") || "none"}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Planned Offset</dt>
-                  <dd>{formatMs(run.rollout?.planned_offset_ms ?? null)}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Patch Ack Offset</dt>
-                  <dd>{formatMs(clocks.patchAckMs)}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Deployment Complete</dt>
-                  <dd>{formatMs(clocks.deploymentCompleteMs)}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Guardrail Complete</dt>
-                  <dd>{formatMs(clocks.guardrailCompleteMs)}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Deploy Duration</dt>
-                  <dd>{formatMs(clocks.deploymentDurationMs)}</dd>
-                </div>
-                <div className="spec-item" style={{ background: "var(--yellow)" }}>
-                  <dt>Primary Guardrail Clock</dt>
-                  <dd>{formatMs(clocks.guardrailDurationMs)}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Artifacts Recorded</dt>
-                  <dd>{run.artifacts.length > 0 ? run.artifacts.join(", ") : "none"}</dd>
-                </div>
-              </dl>
-            </article>
-          </div>
-
-          {/* Client Settings */}
-          <article className="nb-card">
-            <header>
-              <h3>Frozen Client Settings (HTTP/1.1 Policy)</h3>
-              <span className="nb-badge nb-badge--lilac">
-                {run.client_settings.max_keepalive_connections === 0
-                  ? "NON-POOLED (keep-alive 0)"
-                  : `POOLED (keep-alive ${run.client_settings.max_keepalive_connections})`}
-              </span>
-            </header>
-            <dl className="spec-grid">
-              <div className="spec-item">
-                <dt>HTTP Version</dt>
-                <dd>HTTP/{run.client_settings.http_version}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Concurrency</dt>
-                <dd>{run.client_settings.concurrency}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Max Connections</dt>
-                <dd>{run.client_settings.max_connections}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Max Keep-Alive Conns</dt>
-                <dd>{run.client_settings.max_keepalive_connections}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Client Timeout</dt>
-                <dd>{formatMs(run.client_settings.timeout_ms)}</dd>
-              </div>
-            </dl>
-          </article>
-
-          {/* Visual Rollout & Request Span Strip */}
-          <article className="nb-card">
-            <header>
-              <h3>Request & Rollout Window Visualization</h3>
-              <div className="filter-bar">
-                <span className="nb-badge nb-badge--ok">Green = Completed</span>
-                <span className="nb-badge nb-badge--fail">Red = Failed</span>
-                <span className="nb-badge nb-badge--amber">Amber = Unobserved</span>
-              </div>
-            </header>
-            <figure style={{ margin: 0 }}>
-              <div className="timeline-strip">
-                <div className="timeline-axis">
-                  <span>0 ms</span>
-                  <span>
-                    Patch Ack: {clocks.patchAckMs !== null ? `${clocks.patchAckMs} ms` : "N/A"} |
-                    Deploy: {clocks.deploymentCompleteMs !== null ? `${clocks.deploymentCompleteMs} ms` : "N/A"} |
-                    Guardrail: {clocks.guardrailCompleteMs !== null ? `${clocks.guardrailCompleteMs} ms` : "N/A"}
+            <div className="timeline-viz">
+              {record.rollout && (
+                <div className="timeline-row">
+                  <span className="timeline-label">ROLLOUT</span>
+                  <div className="timeline-bar-track">
+                    {clocks.patchAckMs !== null && clocks.guardrailCompleteMs !== null && (
+                      <div
+                        className="timeline-bar-fill bar-rollout"
+                        style={{
+                          insetInlineStart: `${(clocks.patchAckMs / metrics.maxTimelineMs) * 100}%`,
+                          inlineSize: `${Math.max(
+                            3,
+                            ((clocks.guardrailCompleteMs - clocks.patchAckMs) /
+                              metrics.maxTimelineMs) *
+                              100,
+                          )}%`,
+                        }}
+                      />
+                    )}
+                  </div>
+                  <span className="timeline-meta">
+                    {formatMs(clocks.patchAckMs)} &rarr; {formatMs(clocks.guardrailCompleteMs)}
                   </span>
-                  <span>{metrics.maxTimelineMs} ms</span>
                 </div>
+              )}
 
-                {run.requests.slice(0, 32).map((r) => {
-                  const start = r.sent_offset_ms ?? r.offered_offset_ms;
-                  const end = r.finished_offset_ms ?? start + r.planned_duration_ms;
-                  const leftPct = Math.min(99, (start / metrics.maxTimelineMs) * 100);
-                  const widthPct = Math.max(
-                    0.8,
-                    Math.min(100 - leftPct, ((Math.max(end, start + 1) - start) / metrics.maxTimelineMs) * 100),
-                  );
-                  const spanCls =
-                    r.outcome === "completed"
-                      ? "timeline-span--ok"
-                      : r.outcome === "failed"
-                        ? "timeline-span--fail"
-                        : "timeline-span--warn";
-                  return (
-                    <div
-                      key={r.request_id}
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "minmax(115px, 165px) 1fr",
-                        alignItems: "center",
-                        gap: "0.5rem",
-                      }}
-                    >
-                      <span className="mono" style={{ fontSize: "0.75rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {r.request_id}
-                      </span>
-                      <div className="timeline-track" title={`${r.request_id}: ${r.outcome} (${start}ms -> ${end}ms)`}>
-                        <div
-                          className={`timeline-span ${spanCls}`}
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                        />
-                        {clocks.patchAckMs !== null && (
-                          <div
-                            className="timeline-marker timeline-marker--patch"
-                            style={{ left: `${(clocks.patchAckMs / metrics.maxTimelineMs) * 100}%` }}
-                          />
-                        )}
-                        {clocks.deploymentCompleteMs !== null && (
-                          <div
-                            className="timeline-marker timeline-marker--deploy"
-                            style={{ left: `${(clocks.deploymentCompleteMs / metrics.maxTimelineMs) * 100}%` }}
-                          />
-                        )}
-                        {clocks.guardrailCompleteMs !== null && (
-                          <div
-                            className="timeline-marker timeline-marker--guardrail"
-                            style={{ left: `${(clocks.guardrailCompleteMs / metrics.maxTimelineMs) * 100}%` }}
-                          />
-                        )}
-                      </div>
+              {record.requests.slice(0, 24).map((req) => {
+                const start = req.sent_offset_ms ?? req.offered_offset_ms;
+                const end = req.finished_offset_ms ?? start;
+                const dur = requestDurationMs(req);
+                const leftPct = Math.min(98, (start / metrics.maxTimelineMs) * 100);
+                const widthPct =
+                  req.outcome === "unobserved"
+                    ? 4
+                    : Math.max(2, ((Math.max(end, start) - start) / metrics.maxTimelineMs) * 100);
+                const barClass =
+                  req.outcome === "completed"
+                    ? "bar-completed"
+                    : req.outcome === "failed"
+                      ? "bar-failed"
+                      : "bar-unobserved";
+
+                return (
+                  <div className="timeline-row" key={req.request_id}>
+                    <span className="timeline-label">{req.request_id}</span>
+                    <div className="timeline-bar-track">
+                      <div
+                        className={`timeline-bar-fill ${barClass}`}
+                        style={{
+                          insetInlineStart: `${leftPct}%`,
+                          inlineSize: `${Math.min(100 - leftPct, widthPct)}%`,
+                        }}
+                      />
                     </div>
-                  );
-                })}
-              </div>
-              <figcaption className="mono" style={{ fontSize: "0.78rem", marginTop: "0.5rem" }}>
-                Showing {Math.min(run.requests.length, 32)} of {run.requests.length} requests.
-                Vertical lines mark Patch Ack (red), Deployment Complete (blue), and Primary
-                Guardrail Complete (black). Full per-request data is in the semantic table below.
-              </figcaption>
-            </figure>
-          </article>
+                    <span className="timeline-meta">
+                      {req.outcome === "completed"
+                        ? `SAVED (${formatMs(dur)})`
+                        : req.outcome === "failed"
+                          ? `DROPPED (${req.error_kind ?? req.http_status ?? "err"})`
+                          : "UNKNOWN"}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
-          {/* Filterable Request Evidence Table */}
-          <article className="nb-card">
-            <header>
-              <h3>Per-Request Evidence ({filteredRequests.length} / {run.requests.length})</h3>
-              <div className="filter-bar" role="group" aria-label="Filter requests by outcome">
-                {(["all", "completed", "failed", "unobserved"] as OutcomeFilter[]).map((key) => (
+          {/* 4. Progressive Disclosures for Deep Engineering Details */}
+          <details className="nb-disclosure">
+            <summary>
+              Detailed Request Table ({record.requests.length} requests — filter by saved / dropped)
+            </summary>
+            <div className="nb-disclosure-body">
+              <div className="filter-bar">
+                {(["all", "completed", "failed", "unobserved"] as OutcomeFilter[]).map((f) => (
                   <button
-                    key={key}
+                    key={f}
                     type="button"
-                    className={`nb-btn ${filter === key ? "nb-btn--active" : ""}`}
-                    aria-pressed={filter === key}
-                    onClick={() => setFilter(key)}
+                    className={`nb-btn ${outcomeFilter === f ? "nb-btn-primary" : ""}`}
+                    aria-pressed={outcomeFilter === f}
+                    onClick={() => setOutcomeFilter(f)}
                   >
-                    {key.toUpperCase()}
+                    {f === "all"
+                      ? `All (${metrics.scheduled})`
+                      : f === "completed"
+                        ? `Saved (${metrics.completed})`
+                        : f === "failed"
+                          ? `Dropped (${metrics.failed})`
+                          : `Unknown (${metrics.unobserved})`}
                   </button>
                 ))}
+                <label className="visually-hidden" htmlFor="req-search">
+                  Filter requests
+                </label>
+                <input
+                  id="req-search"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search ID / error / pod..."
+                  className="nb-btn"
+                  style={{ minInlineSize: "190px", textTransform: "none" }}
+                />
               </div>
-            </header>
 
-            <div
-              tabIndex={0}
-              role="region"
-              aria-labelledby="requests-table-caption"
-              className="table-wrapper"
-            >
-              <table className="nb-table">
-                <caption id="requests-table-caption">
-                  Measured and scheduled timestamps per request (null fields indicate unobserved data)
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Request ID</th>
-                    <th scope="col">Outcome</th>
-                    <th scope="col">HTTP</th>
-                    <th scope="col">Error Kind</th>
-                    <th scope="col">Pod UID</th>
-                    <th scope="col">Offered ms</th>
-                    <th scope="col">Planned ms</th>
-                    <th scope="col">Sent ms</th>
-                    <th scope="col">Accepted ms</th>
-                    <th scope="col">Finished ms</th>
-                    <th scope="col">Actual Dur</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRequests.map((req) => {
-                    const actual = requestDurationMs(req);
-                    return (
+              <div className="table-wrapper" tabIndex={0} role="region" aria-label="Per-request log">
+                <table className="nb-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Request ID</th>
+                      <th scope="col">Outcome</th>
+                      <th scope="col">HTTP</th>
+                      <th scope="col">Error</th>
+                      <th scope="col" className="num">
+                        Sent (ms)
+                      </th>
+                      <th scope="col" className="num">
+                        Finished (ms)
+                      </th>
+                      <th scope="col" className="num">
+                        Duration
+                      </th>
+                      <th scope="col">Pod UID</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRequests.map((req) => (
                       <tr key={req.request_id}>
-                        <th scope="row">{req.request_id}</th>
+                        <td style={colLabel("Request ID")}>
+                          <code className="nb-code-inline">{req.request_id}</code>
+                        </td>
                         <td style={colLabel("Outcome")}>
                           <span
                             className={`nb-badge ${
                               req.outcome === "completed"
-                                ? "nb-badge--ok"
+                                ? "nb-badge-ok"
                                 : req.outcome === "failed"
-                                  ? "nb-badge--fail"
-                                  : "nb-badge--amber"
+                                  ? "nb-badge-fail"
+                                  : "nb-badge-warn"
                             }`}
                           >
                             {req.outcome === "completed"
-                              ? "[OK] completed"
+                              ? "SAVED"
                               : req.outcome === "failed"
-                                ? "[FAIL] failed"
-                                : "[UNOBS] unobserved"}
+                                ? "DROPPED"
+                                : "UNKNOWN"}
                           </span>
                         </td>
-                        <td className="mono num" style={colLabel("HTTP")}>
-                          {req.http_status ?? "null"}
+                        <td style={colLabel("HTTP")}>{req.http_status ?? "—"}</td>
+                        <td style={colLabel("Error")}>{req.error_kind ?? "—"}</td>
+                        <td className="num" style={colLabel("Sent (ms)")}>
+                          {req.sent_offset_ms ?? "—"}
                         </td>
-                        <td className="mono" style={colLabel("Error Kind")}>
-                          {req.error_kind ?? "—"}
+                        <td className="num" style={colLabel("Finished (ms)")}>
+                          {req.finished_offset_ms ?? "—"}
                         </td>
-                        <td className="mono" style={colLabel("Pod UID")}>
-                          {req.pod_uid ?? "null"}
+                        <td className="num" style={colLabel("Duration")}>
+                          {formatMs(requestDurationMs(req))}
                         </td>
-                        <td className="mono num" style={colLabel("Offered ms")}>
-                          {req.offered_offset_ms}
-                        </td>
-                        <td className="mono num" style={colLabel("Planned ms")}>
-                          {req.planned_duration_ms}
-                        </td>
-                        <td className="mono num" style={colLabel("Sent ms")}>
-                          {req.sent_offset_ms ?? "null"}
-                        </td>
-                        <td className="mono num" style={colLabel("Accepted ms")}>
-                          {req.accepted_offset_ms ?? "null"}
-                        </td>
-                        <td className="mono num" style={colLabel("Finished ms")}>
-                          {req.finished_offset_ms ?? "null"}
-                        </td>
-                        <td className="mono num" style={colLabel("Actual Dur")}>
-                          {actual !== null ? `${actual} ms` : "N/A"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </article>
-
-          {/* Pod & Endpoint Events + Merged Chronological Timeline */}
-          <div className="grid-2">
-            <article className="nb-card">
-              <header>
-                <h3>Pod & Endpoint Lifecycle Events ({run.pod_events.length})</h3>
-              </header>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-labelledby="pod-events-caption"
-                className="table-wrapper"
-              >
-                <table className="nb-table">
-                  <caption id="pod-events-caption">
-                    Kubernetes pod readiness, endpoint removal, and preStop shutdown events
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Offset ms</th>
-                      <th scope="col">Event Kind</th>
-                      <th scope="col">Pod Role</th>
-                      <th scope="col">Pod UID</th>
-                      <th scope="col">Applied Mode</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...run.pod_events]
-                      .sort((a, b) => a.offset_ms - b.offset_ms)
-                      .map((ev, idx) => {
-                        const isOld = oldPodSet.has(ev.pod_uid);
-                        return (
-                          <tr key={`${ev.pod_uid}-${ev.kind}-${ev.offset_ms}-${idx}`}>
-                            <th scope="row" className="num">
-                              {ev.offset_ms} ms
-                            </th>
-                            <td className="mono" style={colLabel("Event Kind")}>
-                              {ev.kind}
-                            </td>
-                            <td style={colLabel("Pod Role")}>
-                              <span
-                                className={`nb-badge ${isOld ? "nb-badge--warn" : "nb-badge--info"}`}
-                              >
-                                {isOld ? "OLD POD" : "NEW POD"}
-                              </span>
-                            </td>
-                            <td className="mono" style={colLabel("Pod UID")}>
-                              {ev.pod_uid}
-                            </td>
-                            <td className="mono" style={colLabel("Applied Mode")}>
-                              {ev.applied_mode ?? "—"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-
-            <article className="nb-card">
-              <header>
-                <h3>Merged Event Timeline ({timelineEntries.length})</h3>
-              </header>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-labelledby="merged-timeline-caption"
-                className="table-wrapper"
-              >
-                <table className="nb-table">
-                  <caption id="merged-timeline-caption">
-                    Pod and request events ordered by observed offset (unobserved requests listed last)
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Offset</th>
-                      <th scope="col">Type</th>
-                      <th scope="col">Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {timelineEntries.map((row) => (
-                      <tr key={row.id}>
-                        <th scope="row" className="num">
-                          {row.offsetMs !== null ? `${row.offsetMs} ms` : "unobserved"}
-                        </th>
-                        <td style={colLabel("Type")}>
-                          <span
-                            className={`nb-badge ${
-                              row.tone === "ok"
-                                ? "nb-badge--ok"
-                                : row.tone === "fail"
-                                  ? "nb-badge--fail"
-                                  : row.tone === "info"
-                                    ? "nb-badge--info"
-                                    : "nb-badge--amber"
-                            }`}
-                          >
-                            {row.badge}
-                          </span>
-                        </td>
-                        <td className="mono" style={colLabel("Details")}>
-                          {row.detail}
+                        <td style={colLabel("Pod UID")}>
+                          {req.pod_uid ? (
+                            <code className="nb-code-inline">{req.pod_uid}</code>
+                          ) : (
+                            "—"
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </article>
-          </div>
+            </div>
+          </details>
 
-          {/* Raw JSON Inspector & Download */}
-          <article className="nb-card nb-card--muted">
-            <header>
-              <h3>Developer Raw RunRecord JSON</h3>
-              <div className="filter-bar">
-                <button
-                  type="button"
-                  className="nb-btn"
-                  aria-expanded={showRawJson}
-                  onClick={() => setShowRawJson((v) => !v)}
-                >
-                  {showRawJson ? "Hide Raw JSON" : "Show Raw JSON"}
-                </button>
-                {downloadHref && (
-                  <a
-                    className="nb-btn nb-btn--primary"
-                    href={downloadHref}
-                    download={`run-record-${run.run_id}.json`}
-                  >
-                    Download JSON
-                  </a>
-                )}
+          <details className="nb-disclosure">
+            <summary>
+              Technical Clocks, Mode Match &amp; Frozen HTTP/1.1 Settings (Latency p50:{" "}
+              {formatMs(metrics.latency.medianMs)} · p95: {formatMs(metrics.latency.p95Ms)})
+            </summary>
+            <div className="nb-disclosure-body">
+              <div className="two-col">
+                <div className="nb-card" style={{ boxShadow: "none" }}>
+                  <h3 className="nb-card-title">Assignment &amp; Applied Mode</h3>
+                  <dl className="kv-list">
+                    <dt>Identity</dt>
+                    <dd>{record.assignment.identity}</dd>
+                    <dt>Assigned Mode</dt>
+                    <dd>{record.assignment.assigned_mode}</dd>
+                    <dt>Applied Mode(s)</dt>
+                    <dd>
+                      {metrics.appliedModes.length > 0
+                        ? metrics.appliedModes.join(", ")
+                        : "none logged"}
+                    </dd>
+                    <dt>Mode Match</dt>
+                    <dd>
+                      {metrics.modeMatchesAssigned === true
+                        ? "MATCH"
+                        : metrics.modeMatchesAssigned === false
+                          ? "MISMATCH"
+                          : "N/A"}
+                    </dd>
+                    <dt>Seed</dt>
+                    <dd>{record.seed}</dd>
+                    <dt>Exclusions</dt>
+                    <dd>{record.exclusions.length > 0 ? record.exclusions.join(", ") : "none"}</dd>
+                  </dl>
+                </div>
+
+                <div className="nb-card" style={{ boxShadow: "none" }}>
+                  <h3 className="nb-card-title">Dual Rollout Clocks &amp; HTTP/1.1 Settings</h3>
+                  <dl className="kv-list">
+                    <dt>Patch Ack</dt>
+                    <dd>{formatMs(clocks.patchAckMs)}</dd>
+                    <dt>Deployment Complete</dt>
+                    <dd>{formatMs(clocks.deploymentDurationMs)}</dd>
+                    <dt>Guardrail Complete</dt>
+                    <dd>{formatMs(clocks.guardrailDurationMs)}</dd>
+                    <dt>HTTP Version</dt>
+                    <dd>HTTP/{record.client_settings.http_version}</dd>
+                    <dt>Concurrency / Max Conns</dt>
+                    <dd>
+                      {record.client_settings.concurrency} /{" "}
+                      {record.client_settings.max_connections}
+                    </dd>
+                    <dt>Keep-Alive / Timeout</dt>
+                    <dd>
+                      {record.client_settings.max_keepalive_connections} /{" "}
+                      {formatMs(record.client_settings.timeout_ms)}
+                    </dd>
+                  </dl>
+                </div>
               </div>
-            </header>
-            {showRawJson && (
-              <pre className="nb-pre">{JSON.stringify(run, null, 2)}</pre>
-            )}
-          </article>
+            </div>
+          </details>
+
+          <details className="nb-disclosure">
+            <summary>
+              Pod Lifecycle &amp; Chronological Event Log ({timeline.length} total events)
+            </summary>
+            <div className="nb-disclosure-body">
+              <div className="table-wrapper" tabIndex={0} role="region" aria-label="Merged timeline">
+                <table className="nb-table">
+                  <thead>
+                    <tr>
+                      <th scope="col" className="num">
+                        Time
+                      </th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Event Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {timeline.map((ev) => (
+                      <tr key={ev.id}>
+                        <td className="num" style={colLabel("Time")}>
+                          {ev.offsetMs === null ? "unobserved" : `${ev.offsetMs} ms`}
+                        </td>
+                        <td style={colLabel("Type")}>
+                          <span className={`nb-badge nb-badge-${ev.tone}`}>{ev.badge}</span>
+                        </td>
+                        <td style={colLabel("Event Detail")}>{ev.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+
+          <details className="nb-disclosure">
+            <summary>Raw RunRecord v1 JSON (Schema v{record.schema_version})</summary>
+            <div className="nb-disclosure-body">
+              <div className="nb-action-row">
+                <button type="button" className="nb-btn" onClick={handleDownloadJson}>
+                  Download JSON File
+                </button>
+              </div>
+              <pre className="nb-pre">{JSON.stringify(record, null, 2)}</pre>
+            </div>
+          </details>
         </>
       )}
     </div>

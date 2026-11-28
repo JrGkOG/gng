@@ -2,20 +2,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import exampleRunFixture from "../../runner/fixtures/run-record.example.json";
 import syntheticResultsFixture from "../../contracts/fixtures/results.synthetic.json";
 import {
+  MODE_GUIDE,
   buildTimeline,
   computeRolloutClocks,
   computeRunMetrics,
   conversionRate,
+  describeRunVerdict,
   excludedTotal,
   formatLiftInterval,
   formatMs,
   formatPct,
+  getDevHealth,
   getHealth,
+  getManualFlags,
   getResults,
   getRun,
   getRuns,
   probeStartRun,
   requestDurationMs,
+  triggerCompareAll,
+  triggerSandboxRun,
+  updateManualFlags,
   type ArmResult,
   type Results,
   type RunRecord,
@@ -320,5 +327,104 @@ describe("FastAPI v1 client helpers", () => {
       expect(post.status).toBe(501);
       expect(post.error).toBe("start_not_wired");
     }
+  });
+
+  it("handles /dev-api manual switches, 409 kill-switch block, and plain-English verdicts", async () => {
+    expect(Object.keys(MODE_GUIDE)).toEqual([
+      "none",
+      "prestop_sleep",
+      "drain_then_exit",
+      "sleep_then_drain",
+    ]);
+
+    const droppedVerdict = describeRunVerdict(sampleRun);
+    expect(droppedVerdict.tone).toBe("fail");
+    expect(droppedVerdict.headline).toContain("1 OF 4 REQUESTS DROPPED");
+
+    const allSaved: RunRecord = {
+      ...sampleRun,
+      requests: sampleRun.requests.slice(0, 1),
+    };
+    const okVerdict = describeRunVerdict(allSaved);
+    expect(okVerdict.tone).toBe("ok");
+    expect(okVerdict.headline).toBe("ALL 1 OF 1 REQUESTS SAVED");
+
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/dev-api/health") {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            sandbox_mode: "local_http_time_scaled",
+            time_scale: 0.05,
+            flagsmith_keys_used: false,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/dev-api/flags" && !init?.method) {
+        return new Response(
+          JSON.stringify({
+            rehearsals_enabled: true,
+            shutdown_mode: "sleep_then_drain",
+            prestop_sleep_seconds: 12,
+            drain_timeout_seconds: 25,
+            profile: "long_requests",
+            revision: 1,
+            updated_at: "2026-11-28T00:00:00Z",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/dev-api/flags" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            rehearsals_enabled: false,
+            shutdown_mode: "none",
+            prestop_sleep_seconds: 12,
+            drain_timeout_seconds: 25,
+            profile: "long_requests",
+            revision: 2,
+            updated_at: "2026-11-28T00:00:05Z",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "/dev-api/run" || url === "/dev-api/compare-all") {
+        return new Response(
+          JSON.stringify({
+            error: "gate_disabled",
+            detail: "rehearsals_enabled is OFF",
+          }),
+          { status: 409 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const dh = await getDevHealth();
+    expect(dh.ok).toBe(true);
+
+    const initialFlags = await getManualFlags();
+    expect(initialFlags.ok).toBe(true);
+
+    const updated = await updateManualFlags({ rehearsals_enabled: false, shutdown_mode: "none" });
+    expect(updated.ok).toBe(true);
+    if (updated.ok) {
+      expect(updated.data.rehearsals_enabled).toBe(false);
+      expect(updated.data.revision).toBe(2);
+    }
+
+    const blockedRun = await triggerSandboxRun(108);
+    expect(blockedRun.ok).toBe(false);
+    if (!blockedRun.ok) {
+      expect(blockedRun.status).toBe(409);
+      expect(blockedRun.error).toContain("gate_disabled");
+    }
+
+    const blockedCmp = await triggerCompareAll(108);
+    expect(blockedCmp.ok).toBe(false);
+    if (!blockedCmp.ok) expect(blockedCmp.status).toBe(409);
   });
 });

@@ -1,40 +1,46 @@
-# Simple Web Testing UI (`simple_web_testing/`)
+# Simple Web Testing UI (Development / Testing Use Only)
 
-> **Development & Testing Use Only (for now).**
-> This is an alternate, lightweight **Neo-Brutalist** developer dashboard created in a separate directory so Jayaram's Doomsday-themed UI in `web/` remains untouched. It connects to the exact same read-only FastAPI v1 backend (`api/dr_doom_api/app.py` on `:8000`).
+> **FOR DEVELOPMENT & TESTING USE ONLY FOR NOW.**
+> Standalone Neo-Brutalist testing interface and local feature-flag sandbox for Dr Doom.
+> Lives in `simple_web_testing/` and does **not** touch `web/`, `api/`, or the root `Makefile`.
 
-## Why This Exists
+## What's Inside
 
-- **Clean, unembellished metric inspection:** Displays every field from `GET /health`, `GET /api/v1/runs`, `GET /api/v1/runs/{run_id}`, and `GET /api/v1/results` with high-contrast Neo-Brutalist cards and responsive semantic tables (zero 3D/Three.js overhead).
-- **Truthful evidence separation:** Always distinguishes `scheduled`, `completed`, `failed`, and `unobserved` requests, displays both rollout clocks (Deployment completion vs. Primary Guardrail clock `<= 60 s`), flags `assigned_mode` vs. `applied_mode` mismatches, labels `synthetic: true` fixtures prominently, and shows all 5 C06 exclusion categories.
-- **Built-in developer guide:** Includes a **What We Built & Guide** tab explaining everything implemented across Areas A, B, C, and D, the 4 shutdown modes, metric formulas, and local commands.
+1. **1. Feature Switches (`FeatureControlPanel.tsx` + `dev_server.py`)**
+   - Plain-English 3-step explanation of Dr Doom.
+   - Real manual kill switch (`rehearsals_enabled` ON/OFF) — turning it OFF blocks new runs with HTTP `409 gate_disabled`.
+   - 4-way shutdown strategy switch (`none`, `prestop_sleep`, `drain_then_exit`, `sleep_then_drain`), profile selector (`long_requests` / `short_api`), and PreStop Sleep / Drain Timeout sliders.
+   - One-click **Run Live Test** and **Compare All 4 Modes Side-by-Side** running Area A's real local aiohttp `SampleServiceController` (time-scaled, zero Flagsmith keys).
+2. **2. Runs & Timeline (`RunsPanel.tsx`)**
+   - Big plain-English verdict banner (*All Saved* vs *Requests Dropped* vs *Incomplete*), 4 simple metric cards, visual request-vs-rollout bar, and collapsible engineering tables (`<details>`).
+3. **3. Experiment Results (`ResultsPanel.tsx`)**
+   - Plain-English glossary explaining Zero-Drop Rate, Win Probability, Over-60 s Guardrail, SRM, and Exclusions, paired with visual strategy cards and a collapsible 14-column C06 §7 breakdown.
+4. **4. How It Works & API (`SystemGuidePanel.tsx`)**
+   - Plain-English architecture overview, live `:8000` & `:8001` health diagnostics, `POST /api/v1/runs` `501` probe, and copy-paste commands.
 
-## Quick Start
+## How to Run Locally
 
-1. Start the shared FastAPI backend (Terminal 1):
-   ```bash
-   make api
-   ```
-   *(Or run `make demo-offline` first to generate a measured `kind` `RunRecord` in `artifacts/demo/runs/`.)*
+Terminal 1 (shared FastAPI v1 backend on `:8000`):
 
-2. Start the Simple Testing UI (Terminal 2):
-   ```bash
-   make -C simple_web_testing simpleUI
-   ```
-   Opens on **http://localhost:5174** (proxying `/api` and `/health` to `http://127.0.0.1:8000`, so it can run side-by-side with `web/` on `:5173`).
+```sh
+make api
+```
 
-## Makefile Targets (`simple_web_testing/Makefile`)
+Terminal 2 (Neo-Brutalist UI on `:5174` + local manual feature-switch bridge on `:8001`):
 
-- `make -C simple_web_testing setup` — Install npm dependencies
-- `make -C simple_web_testing simpleUI` — Start Vite dev server on `:5174` (override with `PORT=5175 API_URL=http://127.0.0.1:8000`)
-- `make -C simple_web_testing test` — Run Vitest unit tests (`src/api.test.ts`)
-- `make -C simple_web_testing build` — Type-check (`tsc -p .`) and build production bundle (`vite build`)
-- `make -C simple_web_testing api` — Convenience wrapper to launch the shared FastAPI backend on `:8000`
+```sh
+make -C simple_web_testing simpleUI
+```
 
-## Components
+Open `http://localhost:5174/`.
 
-- `src/components/TopBar.tsx` — Dev/Testing + `SIMULATED TRAFFIC` banner, live `/health` status pill, auto-poll toggle (3 s), manual Refresh, and keyboard-accessible single-row tablist.
-- `src/components/OverviewPanel.tsx` — Aggregate KPI strip, runs table, and live FastAPI endpoint diagnostics (including a `POST /api/v1/runs` `501 start_not_wired` contract check).
-- `src/components/RunsPanel.tsx` — Run selector, assigned vs. applied mode check, dual rollout clocks (B06), frozen HTTP/1.1 `ClientSettings`, observed latency percentiles (`min`/`p50`/`p95`/`max`), visual rollout/request span strip, filterable per-request table, pod/endpoint lifecycle table, chronological timeline, and raw JSON inspector/download.
-- `src/components/ResultsPanel.tsx` — Full C06 §7 (`c06-v1` and `c06-v1-fallback`) results cards, SRM & decision badges, pairwise provenance, zero-drop conversion bars, and 14-column per-arm metrics + 5-category exclusions table.
-- `src/components/SystemGuidePanel.tsx` — Plain-English explanation of the full Dr Doom architecture, all 4 shutdown modes, Areas A–D status, metric rules, and CLI commands.
+## Tests & Build
+
+```sh
+make -C simple_web_testing test
+make -C simple_web_testing build
+```
+
+## Security Invariant
+
+No Flagsmith keys ever enter browser code, git, or logs. Manual switch state and sandbox runs live only under git-ignored `artifacts/dev_sandbox/`.

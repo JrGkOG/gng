@@ -1,8 +1,7 @@
-import { useRef } from "react";
 import type { KeyboardEvent } from "react";
-import type { Fetched, HealthStatus } from "../api";
+import type { DevHealth, Fetched, HealthStatus } from "../api";
 
-export type TabId = "overview" | "runs" | "results" | "guide";
+export type TabId = "switches" | "runs" | "results" | "guide";
 
 export interface TabDef {
   id: TabId;
@@ -13,8 +12,9 @@ export interface TabDef {
 interface TopBarProps {
   tabs: TabDef[];
   activeTab: TabId;
-  onSelectTab: (id: TabId) => void;
+  onSelectTab: (tab: TabId) => void;
   health: Fetched<HealthStatus> | null;
+  devHealth: Fetched<DevHealth> | null;
   autoPoll: boolean;
   onTogglePoll: () => void;
   onRefresh: () => void;
@@ -27,116 +27,100 @@ export default function TopBar({
   activeTab,
   onSelectTab,
   health,
+  devHealth,
   autoPoll,
   onTogglePoll,
   onRefresh,
   lastUpdated,
   anySynthetic,
 }: TopBarProps) {
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next = -1;
+    if (e.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    else return;
 
-  const handleKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") nextIndex = 0;
-    else if (e.key === "End") nextIndex = tabs.length - 1;
-
-    if (nextIndex !== null) {
-      e.preventDefault();
-      const targetTab = tabs[nextIndex];
-      onSelectTab(targetTab.id);
-      const btn = tabRefs.current[nextIndex];
-      if (btn) {
-        btn.focus();
-        btn.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
-    }
+    e.preventDefault();
+    const targetTab = tabs[next];
+    onSelectTab(targetTab.id);
+    const el = document.getElementById(`tab-${targetTab.id}`);
+    el?.focus();
   };
 
+  const apiOnline = health?.ok === true;
+  const sandboxOnline = devHealth?.ok === true;
+
   return (
-    <>
-      <div className="dev-banner" role="note" aria-label="Development testing notice">
-        <span>[DEV / TESTING UI] Neo-Brutalist Inspection Console — Connected to Shared FastAPI v1</span>
-        <span className="mono">
-          SIMULATED TRAFFIC · NOT REAL USERS{anySynthetic ? " · SYNTHETIC DATA PRESENT" : ""}
+    <header className="nb-header">
+      <div className="nb-banner-strip" role="note">
+        <span>DEV / TESTING UI · SIMULATED TRAFFIC · NO FLAGSMITH KEYS IN BROWSER</span>
+        <span className="nb-banner-tags">
+          {anySynthetic && <span className="nb-badge nb-badge-warn">SYNTHETIC FIXTURES LOADED</span>}
+          <span className={`nb-badge ${apiOnline ? "nb-badge-ok" : "nb-badge-fail"}`}>
+            {apiOnline
+              ? `API :8000 ON (${health.latencyMs}ms)`
+              : health
+                ? "API :8000 OFF"
+                : "API :8000 ..."}
+          </span>
+          <span className={`nb-badge ${sandboxOnline ? "nb-badge-ok" : "nb-badge-warn"}`}>
+            {sandboxOnline ? "SWITCHES :8001 LIVE" : "SWITCHES PREVIEW"}
+          </span>
         </span>
       </div>
 
-      <header className="nb-header">
-        <div className="header-top">
-          <div className="brand-block">
-            <h1 id="main-heading" tabIndex={-1}>
-              DR DOOM // SIMPLE WEB TESTING
-            </h1>
-            <p className="brand-sub">
-              Clear, unembellished metrics inspector for Kubernetes graceful shutdown rollouts,
-              Flagsmith C06 experiments, and replay evidence.
-            </p>
-          </div>
+      <div className="nb-header-main">
+        <div className="nb-brand">
+          <h1 className="nb-title">DR DOOM // SIMPLE TESTING UI</h1>
+          <p className="nb-subtitle">
+            Flip shutdown feature flags manually, watch saved vs dropped requests live, and inspect
+            rollout evidence in plain English.
+          </p>
+        </div>
 
-          <div className="header-controls">
-            {health === null ? (
-              <span className="nb-badge">[...] Checking API</span>
-            ) : health.ok ? (
-              <span className="nb-badge nb-badge--ok">
-                [OK] API Online ({health.latencyMs} ms)
-              </span>
-            ) : (
-              <span className="nb-badge nb-badge--fail">
-                [ERR] API Offline
-              </span>
-            )}
+        <div className="nb-controls">
+          <button
+            type="button"
+            className={`nb-btn ${autoPoll ? "nb-btn-primary" : ""}`}
+            aria-pressed={autoPoll}
+            onClick={onTogglePoll}
+          >
+            {autoPoll ? "Auto-Poll: ON" : "Auto-Poll: OFF"}
+          </button>
+          <button type="button" className="nb-btn" onClick={onRefresh}>
+            Refresh
+          </button>
+          {lastUpdated && (
+            <span className="nb-badge" title="Last successful sync">
+              Synced {lastUpdated}
+            </span>
+          )}
+        </div>
+      </div>
 
+      <nav className="nb-tabs" role="tablist" aria-label="Dashboard sections">
+        {tabs.map((tab, idx) => {
+          const isSelected = tab.id === activeTab;
+          return (
             <button
+              key={tab.id}
+              id={`tab-${tab.id}`}
               type="button"
-              className={`nb-btn ${autoPoll ? "nb-btn--active" : ""}`}
-              aria-pressed={autoPoll}
-              onClick={onTogglePoll}
+              role="tab"
+              aria-selected={isSelected}
+              tabIndex={isSelected ? 0 : -1}
+              className="nb-tab"
+              onClick={() => onSelectTab(tab.id)}
+              onKeyDown={(e) => handleKeyDown(e, idx)}
             >
-              Auto-Poll (3s): {autoPoll ? "ON" : "OFF"}
+              <span>{tab.label}</span>
+              {tab.count !== undefined && <span className="nb-tab-count">{tab.count}</span>}
             </button>
-
-            <button type="button" className="nb-btn nb-btn--primary" onClick={onRefresh}>
-              Refresh Now
-            </button>
-
-            {lastUpdated && (
-              <span className="nb-badge" title="Last successful poll">
-                Updated: {lastUpdated}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="nb-tablist" role="tablist" aria-label="Dashboard sections">
-          {tabs.map((tab, idx) => {
-            const selected = tab.id === activeTab;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[idx] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`tab-${tab.id}`}
-                className="nb-tab"
-                aria-selected={selected}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => {
-                  onSelectTab(tab.id);
-                  tabRefs.current[idx]?.scrollIntoView({ block: "nearest", inline: "nearest" });
-                }}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-              >
-                {tab.label}
-                {tab.count ? ` (${tab.count})` : ""}
-              </button>
-            );
-          })}
-        </div>
-      </header>
-    </>
+          );
+        })}
+      </nav>
+    </header>
   );
 }

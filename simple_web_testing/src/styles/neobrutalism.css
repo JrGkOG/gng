@@ -795,6 +795,603 @@ body {
 }
 
 /* ==========================================================================
+   Plain-English Story Strip, Big Verdict Banners & Glossary
+   ========================================================================== */
+
+.nb-story-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
+}
+
+.nb-story-step {
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.nb-story-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border: var(--border-thin);
+  background: var(--accent-yellow);
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+
+.nb-story-step h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.nb-story-step p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.nb-verdict-banner {
+  border: var(--border);
+  box-shadow: var(--shadow);
+  padding: 1.1rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+}
+
+.nb-verdict-banner.tone-ok {
+  background: var(--accent-green);
+}
+
+.nb-verdict-banner.tone-fail {
+  background: var(--accent-red);
+  color: #ffffff;
+}
+
+.nb-verdict-banner.tone-warn {
+  background: var(--accent-yellow);
+}
+
+.nb-verdict-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.nb-verdict-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.92rem;
+}
+
+.nb-verdict-banner.tone-fail .nb-verdict-detail {
+  color: #fff4f4;
+}
+
+.nb-hint {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+.nb-glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.nb-glossary-item {
+  border: var(--border-thin);
+  background: var(--surface-muted);
+  padding: 0.7rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.nb-glossary-item strong {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+}
+
+.nb-glossary-item span {
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   Manual Feature-Flag Switch Form (modern-web-guidance: forms, switch, slider)
+   ========================================================================== */
+
+.nb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.nb-fieldset {
+  border: var(--border-thin);
+  background: var(--surface-muted);
+  margin: 0;
+  padding: 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.nb-legend {
+  padding: 0.15rem 0.55rem;
+  border: var(--border-thin);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Kill Switch Row: native <input type="checkbox" switch> + styled fallback */
+.nb-killswitch-row {
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+}
+
+.nb-killswitch-row.is-off {
+  background: #ffe1e4;
+}
+
+.nb-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-weight: 800;
+  font-size: 1rem;
+  cursor: pointer;
+  min-block-size: 48px;
+}
+
+input[type="checkbox"][switch] {
+  accent-color: #126b32;
+  margin: 0;
+  cursor: pointer;
+  inline-size: 3.1rem;
+  block-size: 1.75rem;
+}
+
+input[type="checkbox"][switch]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+/* Fallback Neo-Brutalist toggle track when native `switch` attribute is unsupported */
+input[type="checkbox"].nb-switch-fallback {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  inline-size: 3.4rem;
+  block-size: 1.9rem;
+  border: var(--border);
+  background: #ffd6da;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+input[type="checkbox"].nb-switch-fallback::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border: var(--border-thin);
+  background: var(--surface);
+  transform: translateX(0);
+}
+
+input[type="checkbox"].nb-switch-fallback:checked {
+  background: var(--accent-green);
+}
+
+input[type="checkbox"].nb-switch-fallback:checked::after {
+  transform: translateX(1.45rem);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input[type="checkbox"].nb-switch-fallback::after {
+    transition: transform 0.14s ease-out;
+  }
+}
+
+/* 4-Mode Mutually Exclusive Radio Grid (forms decision matrix: 2-5 options -> radios) */
+.nb-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.85rem;
+}
+
+.nb-mode-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  padding: 0.9rem 1rem;
+  min-block-size: 48px;
+  cursor: pointer;
+}
+
+.nb-mode-option.is-selected {
+  background: var(--accent-yellow);
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.nb-mode-option:has(input:focus-visible) {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.nb-mode-option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.nb-mode-radio-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 800;
+  font-size: 0.96rem;
+}
+
+.nb-mode-radio-dot::before {
+  content: "";
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  border: var(--border-thin);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.nb-mode-option.is-selected .nb-mode-radio-dot::before {
+  background: var(--ink);
+  box-shadow: inset 0 0 0 3px var(--accent-yellow);
+}
+
+.nb-mode-desc {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.nb-mode-impact {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+/* Profile Radio Strip */
+.nb-radio-inline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.75rem;
+}
+
+/* Native Range Sliders (modern-web-guidance `slider`: separate WebKit/Firefox blocks) */
+.nb-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1rem;
+}
+
+.nb-slider-field {
+  border: var(--border-thin);
+  background: var(--surface);
+  padding: 0.8rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.nb-slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.nb-slider-head label {
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+
+.nb-slider-value {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.9rem;
+  padding: 0.1rem 0.45rem;
+  border: var(--border-thin);
+  background: var(--accent-cyan);
+}
+
+.nb-slider {
+  --slider-track-size: 0.65rem;
+  --slider-thumb-size: 1.5rem;
+  --slider-track-color: #d6d3cb;
+  --slider-fill-color: #111111;
+  --slider-thumb-color: #ffe600;
+  --slider-direction: to right;
+  --attr-min: attr(min type(<number>), 0);
+  --attr-max: attr(max type(<number>), 25);
+  --control-value: attr(value type(<number>), 12);
+  --slider-progress: calc(
+    progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+  );
+
+  appearance: none;
+  inline-size: 100%;
+  block-size: 2.5rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: max(1rem, 1em);
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  .nb-slider {
+    --slider-progress: calc(
+      (var(--control-value) - var(--attr-min)) /
+      (var(--attr-max) - var(--attr-min)) * 100%
+    );
+  }
+}
+
+.nb-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 2px solid var(--ink);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.nb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2 - 2px);
+  border: 2px solid var(--ink);
+  background: var(--slider-thumb-color);
+}
+
+.nb-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 2px solid var(--ink);
+  background: var(--slider-track-color);
+}
+
+.nb-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  background: var(--slider-fill-color);
+}
+
+.nb-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--slider-thumb-color);
+}
+
+.nb-slider:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.nb-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Visual Mode Behavior Step Strip */
+.nb-step-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.65rem;
+}
+
+.nb-step-box {
+  border: var(--border-thin);
+  background: var(--surface);
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.nb-step-box.is-active {
+  background: var(--accent-green);
+}
+
+.nb-step-box.is-skipped {
+  background: #ffe1e4;
+  text-decoration: line-through;
+}
+
+.nb-step-box strong {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.nb-step-box span {
+  font-size: 0.82rem;
+}
+
+/* Action Row & Live Comparison Cards */
+.nb-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.nb-btn-lg {
+  min-block-size: 48px;
+  padding: 0.65rem 1.25rem;
+  font-size: 0.92rem;
+}
+
+.nb-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.9rem;
+}
+
+.nb-compare-card {
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  padding: 0.95rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.nb-compare-card.tone-ok {
+  border-inline-start: 8px solid #126b32;
+}
+
+.nb-compare-card.tone-fail {
+  border-inline-start: 8px solid #c62828;
+}
+
+.nb-progress-track {
+  inline-size: 100%;
+  block-size: 1.15rem;
+  border: var(--border-thin);
+  background: #ffe1e4;
+  overflow: hidden;
+}
+
+.nb-progress-fill {
+  block-size: 100%;
+  background: var(--accent-green);
+}
+
+/* ==========================================================================
+   Progressive Disclosure (<details>/<summary>, modern-web-guidance `accordion`)
+   ========================================================================== */
+
+.nb-disclosure {
+  border: var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.nb-disclosure > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.85rem 1.05rem;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--surface-muted);
+  cursor: pointer;
+  min-block-size: 48px;
+}
+
+.nb-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nb-disclosure > summary::before {
+  content: "▼";
+  display: inline-block;
+  font-size: 0.78em;
+  line-height: 1;
+  flex-shrink: 0;
+  rotate: -90deg;
+}
+
+.nb-disclosure[open] > summary {
+  border-block-end: var(--border-thin);
+  background: var(--accent-yellow);
+}
+
+.nb-disclosure[open] > summary::before {
+  rotate: 0deg;
+}
+
+.nb-disclosure > summary:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+.nb-disclosure::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.nb-disclosure:not([open])::details-content {
+  block-size: 0;
+}
+
+.nb-disclosure-body {
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nb-disclosure > summary::before {
+    transition: rotate 0.2s ease;
+  }
+
+  .nb-disclosure::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.25s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* ==========================================================================
    Filter Bar, Code Blocks, Raw JSON & Footer
    ========================================================================== */
 
@@ -866,6 +1463,12 @@ body {
   .nb-alert,
   .run-select-btn,
   .table-wrapper,
+  .nb-story-step,
+  .nb-verdict-banner,
+  .nb-killswitch-row,
+  .nb-mode-option,
+  .nb-compare-card,
+  .nb-disclosure,
   .nb-footer {
     box-shadow: none;
     border-color: CanvasText;
@@ -875,12 +1478,13 @@ body {
     border-block-end-color: Highlight;
   }
 
-  .run-select-btn[aria-pressed="true"] {
+  .run-select-btn[aria-pressed="true"],
+  .nb-mode-option.is-selected {
     outline: 3px solid Highlight;
     outline-offset: -3px;
   }
 
-  :where(a:any-link, button, [tabindex="0"]):focus-visible {
+  :where(a:any-link, button, summary, input, [tabindex="0"]):focus-visible {
     outline: 3px solid Highlight;
   }
 }

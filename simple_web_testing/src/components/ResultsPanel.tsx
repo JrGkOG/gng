@@ -1,13 +1,15 @@
-import { useState } from "react";
 import type { CSSProperties } from "react";
 import {
+  MODE_GUIDE,
+  REASON_LABELS,
   conversionRate,
   excludedTotal,
   formatLiftInterval,
   formatPct,
-  REASON_LABELS,
+  type EnvironmentResult,
   type Fetched,
   type Results,
+  type ShutdownModeName,
 } from "../api";
 
 interface ResultsPanelProps {
@@ -17,300 +19,308 @@ interface ResultsPanelProps {
 const colLabel = (label: string): CSSProperties =>
   ({ "--col-label": `"${label}"` }) as CSSProperties;
 
-export default function ResultsPanel({ results }: ResultsPanelProps) {
-  const [showRawJson, setShowRawJson] = useState(false);
+function EnvironmentCard({ env }: { env: EnvironmentResult }) {
+  const selected = env.decision.selected_mode;
+  const reasonText = REASON_LABELS[env.decision.reason] ?? env.decision.reason;
+  const verdictTone =
+    env.srm_warning
+      ? "fail"
+      : selected && selected !== "prestop_sleep"
+        ? "ok"
+        : "warn";
 
-  if (results === null) {
-    return (
-      <div className="nb-panel-inner">
-        <article className="nb-card">
-          <p className="mono">Loading experiment results from GET /api/v1/results...</p>
-        </article>
+  return (
+    <article className="nb-card" aria-labelledby={`env-${env.environment}`}>
+      <div className={`nb-verdict-banner tone-${verdictTone}`} style={{ boxShadow: "none" }}>
+        <div>
+          <p className="nb-verdict-title" id={`env-${env.environment}`}>
+            {env.environment} ({env.profile}) &rarr;{" "}
+            {selected ? `WINNER: ${selected}` : "NO WINNER SELECTED YET"}
+          </p>
+          <p className="nb-verdict-detail">
+            {reasonText} · Label: <strong>{env.decision.label}</strong>
+          </p>
+        </div>
+        <span className={`nb-badge ${env.srm_warning ? "nb-badge-fail" : "nb-badge-ok"}`}>
+          {env.srm_warning ? "SRM WARNING" : "TRAFFIC SPLIT OK"}
+        </span>
       </div>
-    );
-  }
 
-  if (!results.ok) {
-    return (
-      <div className="nb-panel-inner">
-        <div className="nb-alert nb-alert--error" role="alert">
+      {env.arms.length === 0 ? (
+        <div className="nb-alert" role="note">
           <span>
-            <strong>[RESULTS UNAVAILABLE]</strong> GET /api/v1/results returned{" "}
-            <span className="mono">{results.error}</span>
-            {results.status ? ` (HTTP ${results.status})` : ""}. Invalid or missing evidence is
-            never substituted with fake values.
+            No scored runs recorded in <code className="nb-code-inline">{env.environment}</code>{" "}
+            yet (floor: 50 valid runs per strategy).
           </span>
         </div>
-      </div>
-    );
-  }
+      ) : (
+        <>
+          {/* Simple Visual Strategy Cards */}
+          <div className="nb-compare-grid">
+            {env.arms.map((arm) => {
+              const rate = conversionRate(arm);
+              const pct = rate !== null ? Math.round(rate * 100) : 0;
+              const guide =
+                arm.mode in MODE_GUIDE ? MODE_GUIDE[arm.mode as ShutdownModeName] : null;
+              const isWinner = selected === arm.mode;
+              return (
+                <article
+                  key={arm.mode}
+                  className={`nb-compare-card ${isWinner ? "tone-ok" : ""}`}
+                >
+                  <div className="nb-mode-option-head">
+                    <strong>{guide ? guide.label : arm.mode}</strong>
+                    <span className={`nb-badge ${isWinner ? "nb-badge-ok" : "nb-badge-info"}`}>
+                      {isWinner ? "SELECTED" : arm.role.toUpperCase()}
+                    </span>
+                  </div>
+                  <div
+                    className="nb-progress-track"
+                    role="img"
+                    aria-label={`${pct}% zero-drop runs (${arm.conversions} of ${arm.valid_runs})`}
+                  >
+                    <div className="nb-progress-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="nb-hint">
+                    <strong>
+                      {arm.conversions} / {arm.valid_runs}
+                    </strong>{" "}
+                    zero-drop rollouts ({formatPct(rate)})
+                  </p>
+                  <p className="nb-hint">
+                    Win prob vs control:{" "}
+                    <strong>{formatPct(arm.native.win_probability_vs_control)}</strong> · Over 60 s:{" "}
+                    <strong>{formatPct(arm.guardrail_over_60s_rate)}</strong> · Excluded:{" "}
+                    <strong>{excludedTotal(arm)}</strong>
+                  </p>
+                </article>
+              );
+            })}
+          </div>
 
-  const data = results.data;
-  const downloadHref = `data:application/json;charset=utf-8,${encodeURIComponent(
-    JSON.stringify(data, null, 2),
-  )}`;
+          {/* Progressive Disclosure: Full 14-Column Statistical & Exclusions Breakdown */}
+          <details className="nb-disclosure">
+            <summary>
+              Full Statistical &amp; Exclusion Breakdown ({env.arms.length} arms · 5 exclusion
+              categories)
+            </summary>
+            <div className="nb-disclosure-body">
+              <dl className="kv-list">
+                <dt>Native Stats Source</dt>
+                <dd>{env.provenance.native}</dd>
+                <dt>Guardrail Source</dt>
+                <dd>{env.provenance.guardrail}</dd>
+                <dt>Pairwise Comparison</dt>
+                <dd>
+                  {env.pairwise.computed
+                    ? `P(A beats B) = ${formatPct(env.pairwise.p_a_beats_b)}`
+                    : "Not computed"}{" "}
+                  ({env.pairwise.label})
+                </dd>
+              </dl>
+
+              <div
+                className="table-wrapper"
+                tabIndex={0}
+                role="region"
+                aria-label={`${env.environment} arm metrics`}
+              >
+                <table className="nb-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Strategy</th>
+                      <th scope="col">Role</th>
+                      <th scope="col" className="num">
+                        Valid
+                      </th>
+                      <th scope="col" className="num">
+                        Zero-Drop
+                      </th>
+                      <th scope="col" className="num">
+                        Rate
+                      </th>
+                      <th scope="col" className="num">
+                        Win Prob
+                      </th>
+                      <th scope="col">Lift Interval</th>
+                      <th scope="col" className="num">
+                        Over 60 s
+                      </th>
+                      <th scope="col" className="num">
+                        Excl: Total
+                      </th>
+                      <th scope="col" className="num">
+                        Fallback
+                      </th>
+                      <th scope="col" className="num">
+                        Timing
+                      </th>
+                      <th scope="col" className="num">
+                        Mismatch
+                      </th>
+                      <th scope="col" className="num">
+                        Evidence
+                      </th>
+                      <th scope="col" className="num">
+                        Delivery
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {env.arms.map((arm) => (
+                      <tr key={arm.mode}>
+                        <td style={colLabel("Strategy")}>
+                          <code className="nb-code-inline">{arm.mode}</code>
+                        </td>
+                        <td style={colLabel("Role")}>{arm.role}</td>
+                        <td className="num" style={colLabel("Valid")}>
+                          {arm.valid_runs}
+                        </td>
+                        <td className="num" style={colLabel("Zero-Drop")}>
+                          {arm.conversions}
+                        </td>
+                        <td className="num" style={colLabel("Rate")}>
+                          {formatPct(conversionRate(arm))}
+                        </td>
+                        <td className="num" style={colLabel("Win Prob")}>
+                          {formatPct(arm.native.win_probability_vs_control)}
+                        </td>
+                        <td style={colLabel("Lift Interval")}>
+                          {formatLiftInterval(arm.native.lift_interval)}
+                        </td>
+                        <td className="num" style={colLabel("Over 60 s")}>
+                          {formatPct(arm.guardrail_over_60s_rate)}
+                        </td>
+                        <td className="num" style={colLabel("Excl: Total")}>
+                          {excludedTotal(arm)}
+                        </td>
+                        <td className="num" style={colLabel("Fallback")}>
+                          {arm.excluded.fallback}
+                        </td>
+                        <td className="num" style={colLabel("Timing")}>
+                          {arm.excluded.timing_warning}
+                        </td>
+                        <td className="num" style={colLabel("Mismatch")}>
+                          {arm.excluded.mode_mismatch}
+                        </td>
+                        <td className="num" style={colLabel("Evidence")}>
+                          {arm.excluded.evidence}
+                        </td>
+                        <td className="num" style={colLabel("Delivery")}>
+                          {arm.excluded.delivery}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </>
+      )}
+    </article>
+  );
+}
+
+export default function ResultsPanel({ results }: ResultsPanelProps) {
+  const data = results?.ok ? results.data : null;
+
+  const handleDownload = () => {
+    if (!data) return;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `dr-doom-results-${data.protocol_version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="nb-panel-inner">
-      {data.synthetic && (
-        <div className="nb-alert" role="note">
+      {/* Plain-English Glossary First */}
+      <section className="nb-card" aria-labelledby="glossary-heading">
+        <div className="nb-card-head">
+          <div>
+            <h2 id="glossary-heading" className="nb-card-title">
+              How to Read Experiment Results (Plain English)
+            </h2>
+            <p className="nb-card-sub">
+              Every metric from Flagsmith &amp; the runner ledger explained in one sentence
+            </p>
+          </div>
+          {data && (
+            <span className={`nb-badge ${data.synthetic ? "nb-badge-warn" : "nb-badge-ok"}`}>
+              {data.synthetic ? "SYNTHETIC FIXTURE" : `MEASURED · ${data.protocol_version}`}
+            </span>
+          )}
+        </div>
+
+        <div className="nb-glossary-grid">
+          <div className="nb-glossary-item">
+            <strong>Zero-Drop Rollout</strong>
+            <span>A rollout counts as a win ONLY if 100% of offered requests finished HTTP 200.</span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>Win Probability (&ge; 95%)</strong>
+            <span>Flagsmith&apos;s statistical confidence that a strategy beats the control.</span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>Over-60 s Rate (Guardrail)</strong>
+            <span>Share of rollouts slower than 60 seconds; winning modes cannot regress speed.</span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>SRM &amp; Exclusions</strong>
+            <span>Bad/fallback/mismatched runs are counted transparently — never silently dropped.</span>
+          </div>
+        </div>
+      </section>
+
+      {!results && (
+        <div className="nb-card">
+          <p className="nb-hint">Loading experiment results from /api/v1/results...</p>
+        </div>
+      )}
+
+      {results && !results.ok && (
+        <div className="nb-alert nb-alert-danger" role="alert">
           <span>
-            <strong>[SYNTHETIC FIXTURE — NOT A MEASURED RESULT]</strong>{" "}
-            <code className="nb-code-inline">GET /api/v1/results</code> is currently serving{" "}
-            <code className="nb-code-inline">synthetic: true</code> fixture data. Do not cite these
-            numbers as live Flagsmith experiment outcomes.
+            <strong>[RESULTS UNAVAILABLE]</strong>{" "}
+            <code className="nb-code-inline">GET /api/v1/results</code> returned {results.error}.
+            Start the shared API with <code className="nb-code-inline">make api</code>.
           </span>
         </div>
       )}
 
-      {/* Protocol Metadata Bar */}
-      <article className="nb-card">
-        <header>
-          <h2>C06 Experiment Results & Decisions</h2>
-          <div className="filter-bar">
-            <span className="nb-badge nb-badge--info">protocol={data.protocol_version}</span>
-            <span className={`nb-badge ${data.synthetic ? "nb-badge--warn" : "nb-badge--ok"}`}>
-              {data.synthetic ? "SYNTHETIC FIXTURE" : "MEASURED EVIDENCE"}
-            </span>
-            <a className="nb-btn nb-btn--primary" href={downloadHref} download="dr-doom-results.json">
-              Download results.json
-            </a>
-          </div>
-        </header>
+      {data && (
+        <>
+          {data.synthetic && (
+            <div className="nb-alert" role="note">
+              <span>
+                <strong>[SYNTHETIC FIXTURE · NOT REAL RESULTS]</strong> These numbers come from{" "}
+                <code className="nb-code-inline">contracts/fixtures/results.synthetic.json</code>{" "}
+                while the live Flagsmith scored batch is pending.
+              </span>
+            </div>
+          )}
 
-        <dl className="spec-grid">
-          <div className="spec-item">
-            <dt>Protocol Version</dt>
-            <dd>{data.protocol_version}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Generated At</dt>
-            <dd>{new Date(data.generated_at).toLocaleString()}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Environments</dt>
-            <dd>{data.environments.length}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Data Classification</dt>
-            <dd>{data.synthetic ? "Synthetic Fixture" : "Live Scored Lab"}</dd>
-          </div>
-        </dl>
-      </article>
+          {data.environments.map((env) => (
+            <EnvironmentCard key={env.environment} env={env} />
+          ))}
 
-      {/* One Complete Card Per Environment */}
-      {data.environments.map((env) => {
-        const picked = env.decision.selected_mode;
-        const totalValid = env.arms.reduce((acc, a) => acc + a.valid_runs, 0);
-        const totalExcluded = env.arms.reduce((acc, a) => acc + excludedTotal(a), 0);
-
-        return (
-          <article key={env.environment} className="nb-card">
-            <header>
-              <div>
-                <h3>
-                  Environment: <span className="mono">{env.environment}</span> ({env.profile})
-                </h3>
+          <details className="nb-disclosure">
+            <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
+            <div className="nb-disclosure-body">
+              <div className="nb-action-row">
+                <button type="button" className="nb-btn" onClick={handleDownload}>
+                  Download Results JSON
+                </button>
               </div>
-              <div className="filter-bar">
-                <span className={`nb-badge ${picked ? "nb-badge--ok" : "nb-badge--warn"}`}>
-                  {picked ? `[SELECTED] ${picked}` : "[NO PICK] None Selected"}
-                </span>
-                <span className={`nb-badge ${env.srm_warning ? "nb-badge--fail" : "nb-badge--ok"}`}>
-                  {env.srm_warning ? "[SRM WARNING]" : "[SRM OK]"}
-                </span>
-                <span className="nb-badge nb-badge--lilac">{env.decision.label}</span>
-              </div>
-            </header>
-
-            {/* Decision, Pairwise & Provenance Spec Grid */}
-            <dl className="spec-grid" style={{ marginBottom: "1rem" }}>
-              <div className="spec-item" style={{ background: picked ? "var(--green)" : "var(--yellow)" }}>
-                <dt>Selected Mode</dt>
-                <dd>{picked ?? "null (no pick)"}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Decision Reason</dt>
-                <dd>{env.decision.reason}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Plain Explanation</dt>
-                <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500 }}>
-                  {REASON_LABELS[env.decision.reason] ?? env.decision.reason}
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Unresolved Between Arms</dt>
-                <dd>{env.decision.unresolved_between_arms ? "YES (default stands)" : "NO"}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Pairwise Analysis ({env.pairwise.label})</dt>
-                <dd>
-                  {env.pairwise.computed
-                    ? `P(A beats B) = ${formatPct(env.pairwise.p_a_beats_b)}`
-                    : "not computed"}
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Valid / Excluded Runs</dt>
-                <dd>
-                  {totalValid} valid / {totalExcluded} excluded
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Native Provenance</dt>
-                <dd>{env.provenance.native}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Guardrail Provenance</dt>
-                <dd>{env.provenance.guardrail}</dd>
-              </div>
-            </dl>
-
-            {env.arms.length === 0 ? (
-              <div className="nb-alert nb-alert--info" role="note">
-                <span>
-                  <strong>[EMPTY ENVIRONMENT]</strong> No scored arms have been recorded for{" "}
-                  <code className="nb-code-inline">{env.environment}</code> yet (
-                  <code className="nb-code-inline">arms: []</code>,{" "}
-                  <code className="nb-code-inline">{env.decision.reason}</code>).
-                </span>
-              </div>
-            ) : (
-              <>
-                {/* Visual Zero-Drop Rate Bars */}
-                <div className="bar-list" style={{ marginBottom: "1.1rem" }}>
-                  {env.arms.map((arm) => {
-                    const rate = conversionRate(arm);
-                    const pctWidth = rate !== null ? Math.round(rate * 100) : 0;
-                    const fillClass =
-                      arm.role === "control"
-                        ? "bar-fill--control"
-                        : rate !== null && rate < 0.6
-                          ? "bar-fill--fail"
-                          : "";
-                    return (
-                      <div key={arm.mode} className="bar-row">
-                        <div className="bar-row-head">
-                          <span>
-                            {arm.mode} ({arm.role})
-                            {picked === arm.mode ? " [SELECTED]" : ""}
-                          </span>
-                          <span>
-                            {arm.conversions}/{arm.valid_runs} zero-drop ({formatPct(rate)}) ·{" "}
-                            {excludedTotal(arm)} excluded
-                          </span>
-                        </div>
-                        <div className="bar-track" aria-hidden="true">
-                          <div
-                            className={`bar-fill ${fillClass}`}
-                            style={{ width: `${pctWidth}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Full Per-Arm Statistics & 5-Column Exclusions Table */}
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-labelledby={`arms-caption-${env.environment}`}
-                  className="table-wrapper"
-                >
-                  <table className="nb-table">
-                    <caption id={`arms-caption-${env.environment}`}>
-                      {env.environment} ({env.profile}) — per-arm zero-drop conversions, native
-                      Flagsmith statistics, guardrail &gt;60 s rate, and full 5-category exclusions
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Mode</th>
-                        <th scope="col">Role</th>
-                        <th scope="col">Valid Runs</th>
-                        <th scope="col">Zero-Drop</th>
-                        <th scope="col">Zero-Drop %</th>
-                        <th scope="col">Win Prob vs Control</th>
-                        <th scope="col">Lift Interval</th>
-                        <th scope="col">Over-60s Rate</th>
-                        <th scope="col">Excl: Fallback</th>
-                        <th scope="col">Excl: Timing</th>
-                        <th scope="col">Excl: Mismatch</th>
-                        <th scope="col">Excl: Evidence</th>
-                        <th scope="col">Excl: Delivery</th>
-                        <th scope="col">Excl: Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {env.arms.map((arm) => (
-                        <tr key={arm.mode}>
-                          <th scope="row">{arm.mode}</th>
-                          <td className="mono" style={colLabel("Role")}>
-                            {arm.role}
-                          </td>
-                          <td className="mono num" style={colLabel("Valid Runs")}>
-                            {arm.valid_runs}
-                          </td>
-                          <td className="mono num" style={colLabel("Zero-Drop")}>
-                            {arm.conversions}
-                          </td>
-                          <td className="mono num" style={colLabel("Zero-Drop %")}>
-                            {formatPct(conversionRate(arm))}
-                          </td>
-                          <td className="mono num" style={colLabel("Win Prob vs Control")}>
-                            {formatPct(arm.native.win_probability_vs_control)}
-                          </td>
-                          <td className="mono num" style={colLabel("Lift Interval")}>
-                            {formatLiftInterval(arm.native.lift_interval)}
-                          </td>
-                          <td className="mono num" style={colLabel("Over-60s Rate")}>
-                            {formatPct(arm.guardrail_over_60s_rate)}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Fallback")}>
-                            {arm.excluded.fallback}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Timing")}>
-                            {arm.excluded.timing_warning}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Mismatch")}>
-                            {arm.excluded.mode_mismatch}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Evidence")}>
-                            {arm.excluded.evidence}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Delivery")}>
-                            {arm.excluded.delivery}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Total")}>
-                            <strong>{excludedTotal(arm)}</strong>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </article>
-        );
-      })}
-
-      {/* Raw Results JSON Toggle */}
-      <article className="nb-card nb-card--muted">
-        <header>
-          <h3>Developer Raw Results JSON</h3>
-          <button
-            type="button"
-            className="nb-btn"
-            aria-expanded={showRawJson}
-            onClick={() => setShowRawJson((v) => !v)}
-          >
-            {showRawJson ? "Hide Raw JSON" : "Show Raw JSON"}
-          </button>
-        </header>
-        {showRawJson && <pre className="nb-pre">{JSON.stringify(data, null, 2)}</pre>}
-      </article>
+              <pre className="nb-pre">{JSON.stringify(data, null, 2)}</pre>
+            </div>
+          </details>
+        </>
+      )}
     </div>
   );
 }

@@ -1,247 +1,294 @@
+import { useState } from "react";
 import type { CSSProperties } from "react";
+import {
+  probeStartRun,
+  type DevHealth,
+  type Fetched,
+  type HealthStatus,
+  type Results,
+  type RunList,
+} from "../api";
+
+interface SystemGuidePanelProps {
+  health: Fetched<HealthStatus> | null;
+  devHealth: Fetched<DevHealth> | null;
+  runs: Fetched<RunList> | null;
+  results: Fetched<Results> | null;
+}
 
 const colLabel = (label: string): CSSProperties =>
   ({ "--col-label": `"${label}"` }) as CSSProperties;
 
-export default function SystemGuidePanel() {
+const AREAS = [
+  {
+    area: "A — Service, Deploy, Reducer & Dev UI",
+    owner: "Praneeth (@PraneethUday)",
+    folders: "sample_service/, deploy/, reducer/, simple_web_testing/",
+    done: "4 shutdown modes, keep-alive Connection: close fix, kind manifests, bounded reducer, doom replay CLI + shared-clock CI fix, Neo-Brutalist simple UI + manual feature switcher.",
+  },
+  {
+    area: "B — Runner, Ledger & Replay Engine",
+    owner: "Karthik (@JrGkOG, Lead)",
+    folders: "runner/, tests/runner/",
+    done: "Deterministic HTTP/1.1 traffic driver, dual rollout clocks (60 s guardrail), SQLite ledger, doom rehearse, doom watch, offline repair, kind_smoke CI.",
+  },
+  {
+    area: "C — Flagsmith, Scoring & Export",
+    owner: "Deepak (@deeepak-17)",
+    folders: "flagsmith_integration/, experiments/, export/, scripts/",
+    done: "Flagsmith 6.7.0 local adapter & stop gate, durable conversion outbox, C06 frozen protocol, doom compare CLI (PR #45).",
+  },
+  {
+    area: "D — API, Doomsday UI & Packaging",
+    owner: "Jayaram (@JSSriJayaram)",
+    folders: "api/, web/, doom/, contracts/, docs/",
+    done: "FastAPI v1 read-only API (:8000), Doomsday-themed UI (:5173), shared doom CLI + doom inspect, make demo-offline.",
+  },
+];
+
+export default function SystemGuidePanel({
+  health,
+  devHealth,
+  runs,
+  results,
+}: SystemGuidePanelProps) {
+  const [probeResult, setProbeResult] = useState<Fetched<unknown> | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  const handleProbePost = async () => {
+    setProbing(true);
+    const res = await probeStartRun();
+    setProbeResult(res);
+    setProbing(false);
+  };
+
   return (
     <div className="nb-panel-inner">
-      <div className="nb-alert nb-alert--info" role="note">
-        <span>
-          <strong>[DEVELOPMENT REFERENCE]</strong> This panel documents everything implemented across
-          Dr Doom so far, what every metric means, and how to test each layer locally.
-        </span>
-      </div>
+      {/* 1. What Dr Doom Does */}
+      <section className="nb-card" aria-labelledby="guide-what-heading">
+        <div className="nb-card-head">
+          <div>
+            <h2 id="guide-what-heading" className="nb-card-title">
+              What Is Dr Doom? (In Plain English)
+            </h2>
+            <p className="nb-card-sub">
+              Kubernetes Graceful Shutdown Experimentation + Flagsmith Feature Flags + Regression
+              Replay
+            </p>
+          </div>
+          <span className="nb-badge nb-badge-ok">NO SECRETS IN BROWSER</span>
+        </div>
 
-      {/* End-to-End Pipeline Explanation */}
-      <article className="nb-card">
-        <header>
-          <h2>1. What Dr Doom Does (End-to-End Pipeline)</h2>
-          <span className="nb-badge nb-badge--yellow">Kubernetes + Flagsmith + Replay CI</span>
-        </header>
-        <p style={{ marginTop: 0 }}>
-          Dr Doom diagnoses why in-flight HTTP requests drop during Kubernetes rolling updates,
-          compares graceful shutdown strategies via <strong>Flagsmith server-side flags evaluated at{" "}
-          <code className="nb-code-inline">preStop</code></strong> (never at startup), shrinks real
-          failing schedules with a bounded reducer, and replays the recorded failure in offline CI
-          with <strong>zero Flagsmith keys</strong> to prove the winning strategy turns red to green.
+        <p style={{ margin: 0 }}>
+          When Kubernetes rolls out a new version of an app, it kills the old container. If the old
+          container exits too early, users with active HTTP requests see sudden errors.{" "}
+          <strong>Dr Doom</strong> lets Flagsmith decide how the old pod shuts down at{" "}
+          <code className="nb-code-inline">preStop</code>, counts every saved vs dropped request
+          truthfully, and shrinks failures into small reproducible CI tests.
         </p>
-        <ol className="nb-list">
-          <li>
-            <strong>Deploy &amp; Probe (<code className="nb-code-inline">sample_service/</code> +{" "}
-            <code className="nb-code-inline">deploy/</code>):</strong> 1 replica,{" "}
-            <code className="nb-code-inline">maxSurge: 1</code>,{" "}
-            <code className="nb-code-inline">maxUnavailable: 0</code>,{" "}
-            <code className="nb-code-inline">terminationGracePeriodSeconds: 50</code> on local{" "}
-            <code className="nb-code-inline">kind</code>. Traffic flows through the real ClusterIP
-            Service.
-          </li>
-          <li>
-            <strong>Shutdown-Time Flag Evaluation (<code className="nb-code-inline">flagsmith_integration/</code>):</strong>{" "}
-            On <code className="nb-code-inline">GET /lifecycle/prestop</code>, the terminating pod
-            evaluates <code className="nb-code-inline">shutdown_mode</code>,{" "}
-            <code className="nb-code-inline">shutdown_sleep_seconds</code> (clamped 0–15 s), and{" "}
-            <code className="nb-code-inline">shutdown_drain_seconds</code> (clamped 0–25 s) from the
-            locally refreshed SDK cache (10 s refresh, no network call on the preStop path), then
-            flushes exposure events within &le; 2 s on exit.
-          </li>
-          <li>
-            <strong>Evidence &amp; Reconciliation (<code className="nb-code-inline">runner/</code>):</strong>{" "}
-            Captures client request observations, EndpointSlice changes, pod status events, and old
-            pod JSONL logs into SQLite and exports versioned{" "}
-            <code className="nb-code-inline">RunRecord</code> JSON.
-          </li>
-          <li>
-            <strong>Bounded Reduction &amp; Offline CI Replay (<code className="nb-code-inline">reducer/</code> +{" "}
-            <code className="nb-code-inline">doom replay</code>):</strong> Shrinks failing schedules
-            (max 5 candidates / 15 replays / 20 min) and runs 3&times;3 verification on{" "}
-            <code className="nb-code-inline">kind</code> and GitHub Actions CI without cloud keys.
-          </li>
-          <li>
-            <strong>Read-Only API &amp; Testing UIs (<code className="nb-code-inline">api/</code>,{" "}
-            <code className="nb-code-inline">web/</code>, <code className="nb-code-inline">simple_web_testing/</code>):</strong>{" "}
-            FastAPI serves <code className="nb-code-inline">/api/v1/runs</code> and{" "}
-            <code className="nb-code-inline">/api/v1/results</code> strictly validated by Pydantic.
-          </li>
-        </ol>
-      </article>
 
-      {/* Four Shutdown Modes Table */}
-      <article className="nb-card">
-        <header>
-          <h2>2. Four Shutdown Modes Implemented</h2>
-          <span className="nb-badge nb-badge--lilac">3 Scored Lab Arms + 1 Demo Baseline</span>
-        </header>
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby="modes-guide-caption"
-          className="table-wrapper"
-        >
+        <div className="nb-glossary-grid">
+          <div className="nb-glossary-item">
+            <strong>Live Sandbox (:8001)</strong>
+            <span>
+              Runs Area A&apos;s real aiohttp service locally in ~1 s so you can flip manual
+              switches and test all 4 modes safely.
+            </span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>Shared API (:8000)</strong>
+            <span>
+              Read-only FastAPI backend serving recorded kind rollouts and C06 experiment results to
+              both this UI and the main Doomsday UI.
+            </span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>CLI (`doom`)</strong>
+            <span>
+              Five developer commands: inspect, rehearse, compare, replay, and watch.
+            </span>
+          </div>
+          <div className="nb-glossary-item">
+            <strong>Truthful Metrics</strong>
+            <span>
+              Completed, Failed, and Unobserved are always kept apart; synthetic &amp; sandbox runs
+              are always explicitly tagged.
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Live API & Sandbox Diagnostics */}
+      <section className="nb-card" aria-labelledby="api-health-heading">
+        <div className="nb-card-head">
+          <div>
+            <h2 id="api-health-heading" className="nb-card-title">
+              Live API &amp; Switch Sandbox Health
+            </h2>
+            <p className="nb-card-sub">
+              Proxy: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001
+            </p>
+          </div>
+          <button
+            type="button"
+            className="nb-btn"
+            disabled={probing}
+            onClick={() => void handleProbePost()}
+          >
+            {probing ? "Testing..." : "Test POST /api/v1/runs (Expect 501)"}
+          </button>
+        </div>
+
+        <div className="table-wrapper" tabIndex={0} role="region" aria-label="Endpoint health table">
           <table className="nb-table">
-            <caption id="modes-guide-caption">
-              Exact Kubernetes preStop, SIGTERM, keep-alive, and drain behavior per mode
-            </caption>
             <thead>
               <tr>
-                <th scope="col">Mode</th>
-                <th scope="col">Role</th>
-                <th scope="col">preStop Behavior</th>
-                <th scope="col">SIGTERM &amp; Drain</th>
-                <th scope="col">HTTP/1.1 Keep-Alive</th>
+                <th scope="col">Endpoint</th>
+                <th scope="col">Purpose</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="num">
+                  Latency
+                </th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <th scope="row">none</th>
-                <td style={colLabel("Role")}>
-                  <span className="nb-badge nb-badge--warn">Demo Only (Never Scored)</span>
+                <td style={colLabel("Endpoint")}>
+                  <code className="nb-code-inline">GET /dev-api/health</code>
                 </td>
-                <td style={colLabel("preStop Behavior")}>No sleep (0 s)</td>
-                <td style={colLabel("SIGTERM & Drain")}>Exits immediately; drops active requests</td>
-                <td style={colLabel("HTTP/1.1 Keep-Alive")}>Not drained</td>
+                <td style={colLabel("Purpose")}>Local manual feature-switch sandbox (:8001)</td>
+                <td style={colLabel("Status")}>
+                  <span className={`nb-badge ${devHealth?.ok ? "nb-badge-ok" : "nb-badge-warn"}`}>
+                    {devHealth?.ok ? "200 ONLINE" : "OFFLINE (PREVIEW)"}
+                  </span>
+                </td>
+                <td className="num" style={colLabel("Latency")}>
+                  {devHealth ? `${devHealth.latencyMs} ms` : "—"}
+                </td>
               </tr>
               <tr>
-                <th scope="row">prestop_sleep</th>
-                <td style={colLabel("Role")}>
-                  <span className="nb-badge nb-badge--info">Lab Control (33.34%)</span>
+                <td style={colLabel("Endpoint")}>
+                  <code className="nb-code-inline">GET /health</code>
                 </td>
-                <td style={colLabel("preStop Behavior")}>Sleeps 12 s while kube-proxy removes endpoint</td>
-                <td style={colLabel("SIGTERM & Drain")}>Marks not-ready and exits; kills requests longer than remaining sleep</td>
-                <td style={colLabel("HTTP/1.1 Keep-Alive")}>Default keep-alive (unmodified control)</td>
+                <td style={colLabel("Purpose")}>Shared FastAPI liveness (:8000)</td>
+                <td style={colLabel("Status")}>
+                  <span className={`nb-badge ${health?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                    {health?.ok ? "200 OK" : health ? health.error : "LOADING"}
+                  </span>
+                </td>
+                <td className="num" style={colLabel("Latency")}>
+                  {health ? `${health.latencyMs} ms` : "—"}
+                </td>
               </tr>
               <tr>
-                <th scope="row">sleep_then_drain</th>
-                <td style={colLabel("Role")}>
-                  <span className="nb-badge nb-badge--ok">Lab Treatment (33.33%)</span>
+                <td style={colLabel("Endpoint")}>
+                  <code className="nb-code-inline">GET /api/v1/runs</code>
                 </td>
-                <td style={colLabel("preStop Behavior")}>Sleeps 12 s while sending Connection: close</td>
-                <td style={colLabel("SIGTERM & Drain")}>Stops accepting new work; drains in-flight up to 25 s budget</td>
-                <td style={colLabel("HTTP/1.1 Keep-Alive")}>Sends Connection: close at preStop + closes idle sockets cleanly</td>
+                <td style={colLabel("Purpose")}>Recorded rollout run summaries (:8000)</td>
+                <td style={colLabel("Status")}>
+                  <span className={`nb-badge ${runs?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                    {runs?.ok
+                      ? `200 OK (${runs.data.runs.length} runs)`
+                      : runs
+                        ? runs.error
+                        : "LOADING"}
+                  </span>
+                </td>
+                <td className="num" style={colLabel("Latency")}>
+                  {runs ? `${runs.latencyMs} ms` : "—"}
+                </td>
               </tr>
               <tr>
-                <th scope="row">drain_then_exit</th>
-                <td style={colLabel("Role")}>
-                  <span className="nb-badge nb-badge--lilac">Lab Treatment (33.33%)</span>
+                <td style={colLabel("Endpoint")}>
+                  <code className="nb-code-inline">GET /api/v1/results</code>
                 </td>
-                <td style={colLabel("preStop Behavior")}>No preStop sleep (0 s)</td>
-                <td style={colLabel("SIGTERM & Drain")}>Immediately stops accepting &amp; drains in-flight up to 25 s</td>
-                <td style={colLabel("HTTP/1.1 Keep-Alive")}>Sends Connection: close + closes idle sockets (brief endpoint race window)</td>
+                <td style={colLabel("Purpose")}>C06 experiment results payload (:8000)</td>
+                <td style={colLabel("Status")}>
+                  <span className={`nb-badge ${results?.ok ? "nb-badge-ok" : "nb-badge-fail"}`}>
+                    {results?.ok
+                      ? `200 OK (${results.data.protocol_version})`
+                      : results
+                        ? results.error
+                        : "LOADING"}
+                  </span>
+                </td>
+                <td className="num" style={colLabel("Latency")}>
+                  {results ? `${results.latencyMs} ms` : "—"}
+                </td>
+              </tr>
+              <tr>
+                <td style={colLabel("Endpoint")}>
+                  <code className="nb-code-inline">POST /api/v1/runs</code>
+                </td>
+                <td style={colLabel("Purpose")}>Read-only contract check (expects 501)</td>
+                <td style={colLabel("Status")}>
+                  {probeResult ? (
+                    <span
+                      className={`nb-badge ${
+                        !probeResult.ok && probeResult.status === 501
+                          ? "nb-badge-ok"
+                          : "nb-badge-warn"
+                      }`}
+                    >
+                      {!probeResult.ok
+                        ? `HTTP ${probeResult.status ?? "ERR"} (${probeResult.error})`
+                        : "200"}
+                    </span>
+                  ) : (
+                    <span className="nb-badge">NOT TESTED</span>
+                  )}
+                </td>
+                <td className="num" style={colLabel("Latency")}>
+                  {probeResult ? `${probeResult.latencyMs} ms` : "—"}
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-      </article>
+      </section>
 
-      {/* Team Implementation Map */}
-      <article className="nb-card">
-        <header>
-          <h2>3. What Each Team Area Has Implemented</h2>
-        </header>
-        <div className="grid-2">
-          <div className="spec-item">
-            <dt>Area A — Praneeth (Service, Deploy, Reducer, Replay)</dt>
-            <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500, marginTop: "0.4rem" }}>
-              <ul className="nb-list">
-                <li><code className="nb-code-inline">sample_service/</code>: aiohttp workload service, 4 modes, timing clamping, pooled keep-alive fix (85/85), JSONL lifecycle evidence.</li>
-                <li><code className="nb-code-inline">deploy/</code>: pinned kind cluster setup, manifests, Docker image digest builder, runtime Secret sync from git-ignored <code className="nb-code-inline">.env</code>.</li>
-                <li><code className="nb-code-inline">reducer/</code>: bounded reducer (5 candidates / 15 replays / 20 min), 6-request reduced YAML fixture, <code className="nb-code-inline">doom replay</code> CLI, and offline GitHub Actions CI proof (PR #41 merged).</li>
-              </ul>
-            </dd>
-          </div>
-
-          <div className="spec-item">
-            <dt>Area B — Karthik (Runner, Evidence, CLI Commands)</dt>
-            <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500, marginTop: "0.4rem" }}>
-              <ul className="nb-list">
-                <li><code className="nb-code-inline">runner/</code>: seeded <code className="nb-code-inline">short_api</code> / <code className="nb-code-inline">long_requests</code> planner, async httpx client, SQLite ledger, dual rollout clocks, 4-lane runner, <code className="nb-code-inline">runner.replay</code>, <code className="nb-code-inline">runner.offline_repair</code>.</li>
-                <li><code className="nb-code-inline">runner/kind_service.py</code>: strict local-kind verification (<code className="nb-code-inline">local_kind_config</code>, HTTPS loopback kubeconfig).</li>
-                <li>Merged <code className="nb-code-inline">doom rehearse</code> (#31) and <code className="nb-code-inline">doom watch</code> (#34).</li>
-              </ul>
-            </dd>
-          </div>
-
-          <div className="spec-item">
-            <dt>Area C — Deepak (Flagsmith, Conversions, Protocol)</dt>
-            <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500, marginTop: "0.4rem" }}>
-              <ul className="nb-list">
-                <li><code className="nb-code-inline">flagsmith_integration/adapter.py</code>: pinned <code className="nb-code-inline">flagsmith==6.7.0</code> local-evaluation adapter, 10 s refresh, staleness stop-gate, offline file mode, bounded 2 s exposure flush.</li>
-                <li><code className="nb-code-inline">flagsmith_integration/conversions.py</code>: durable C05 conversion publisher outbox with deduplication.</li>
-                <li><code className="nb-code-inline">experiments/PROTOCOL.md</code>: frozen C06 v1 experiment protocol (merged in PR #33).</li>
-              </ul>
-            </dd>
-          </div>
-
-          <div className="spec-item">
-            <dt>Area D — Jayaram (Shared CLI, API, Web UI, Docs)</dt>
-            <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500, marginTop: "0.4rem" }}>
-              <ul className="nb-list">
-                <li><code className="nb-code-inline">doom/</code>: shared <code className="nb-code-inline">doom</code> CLI dispatcher + read-only <code className="nb-code-inline">doom inspect</code> (#29).</li>
-                <li><code className="nb-code-inline">api/</code>: strict FastAPI v1 read-only server over RunRecord JSON and C06 §7 Results JSON.</li>
-                <li><code className="nb-code-inline">web/</code>: Doomsday themed dashboard (#30, #35, #40) + root <code className="nb-code-inline">Makefile</code> (<code className="nb-code-inline">make demo-offline</code> produces real RunRecord for UI, #39).</li>
-              </ul>
-            </dd>
+      {/* 3. Progressive Disclosures: Team Ownership & Commands */}
+      <details className="nb-disclosure">
+        <summary>Team Areas (A–D) &amp; What Each Owner Built</summary>
+        <div className="nb-disclosure-body">
+          <div className="table-wrapper" tabIndex={0} role="region" aria-label="Team areas">
+            <table className="nb-table">
+              <thead>
+                <tr>
+                  <th scope="col">Area</th>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Folders</th>
+                  <th scope="col">Implemented</th>
+                </tr>
+              </thead>
+              <tbody>
+                {AREAS.map((a) => (
+                  <tr key={a.area}>
+                    <td style={colLabel("Area")}>
+                      <strong>{a.area}</strong>
+                    </td>
+                    <td style={colLabel("Owner")}>{a.owner}</td>
+                    <td style={colLabel("Folders")}>
+                      <code className="nb-code-inline">{a.folders}</code>
+                    </td>
+                    <td style={colLabel("Implemented")}>{a.done}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
-      </article>
+      </details>
 
-      {/* Metrics Glossary & Quick Commands */}
-      <div className="grid-2">
-        <article className="nb-card">
-          <header>
-            <h3>4. Metric Definitions &amp; Truthfulness Rules</h3>
-          </header>
-          <ul className="nb-list">
-            <li>
-              <strong>Completed vs Failed vs Unobserved:</strong> Every scheduled request has one of
-              three mutually exclusive outcomes. Unobserved requests (null send/finish timestamps or
-              unmatched pod identity) are <em>never</em> counted as passes or confirmed failures.
-            </li>
-            <li>
-              <strong>Two Rollout Clocks (B06):</strong> Deployment completion is recorded
-              separately from the <strong>Primary Guardrail Clock</strong> (patch ack &rarr; all old
-              pod UIDs gone AND replacement Ready). C06 requires an arm&apos;s over-60 s rate &le;
-              control + 5 pp.
-            </li>
-            <li>
-              <strong>C06 Decision Qualification (§5):</strong> Requires Flagsmith win probability
-              &ge; 95%, lift interval entirely &gt; 0, no SRM warning, and guardrail &le; control + 5
-              pp. If both treatments qualify, ledger pairwise comparison picks the winner or defaults
-              to <code className="nb-code-inline">sleep_then_drain</code>.
-            </li>
-            <li>
-              <strong>Synthetic Labeling:</strong> Fixtures carry{" "}
-              <code className="nb-code-inline">synthetic: true</code> and are explicitly badged on
-              every tab so illustrative data is never mistaken for measured results.
-            </li>
-          </ul>
-        </article>
-
-        <article className="nb-card">
-          <header>
-            <h3>5. Quick Local Commands</h3>
-          </header>
-          <pre className="nb-pre">{`# 1. Generate a real offline kind RunRecord (no Flagsmith key)
-make demo-offline
-
-# 2. Start the shared FastAPI v1 backend on :8000
-make api
-
-# 3. Start this Neo-Brutalist Simple Testing UI on :5174
+      <details className="nb-disclosure">
+        <summary>Quick Local Commands (Copy-Paste)</summary>
+        <div className="nb-disclosure-body">
+          <pre className="nb-pre">{`make api
 make -C simple_web_testing simpleUI
-
-# 4. Run unit tests & production build for Simple Testing UI
 make -C simple_web_testing test
-make -C simple_web_testing build
-
-# 5. Shared Dr Doom CLI commands
-.venv/bin/python -m doom --help
-.venv/bin/python -m doom inspect --help
-.venv/bin/python -m doom rehearse --help
-.venv/bin/python -m doom replay --help
-.venv/bin/python -m doom watch --help`}</pre>
-        </article>
-      </div>
+make -C simple_web_testing build`}</pre>
+        </div>
+      </details>
     </div>
   );
 }

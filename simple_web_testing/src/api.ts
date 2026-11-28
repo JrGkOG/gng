@@ -181,7 +181,10 @@ export async function fetchJson<T>(
       return { ok: true, data: parsed as T, status: response.status, latencyMs };
     }
     const errObj = parsed as { error?: string; detail?: string } | null;
-    const msg = errObj?.error ?? errObj?.detail ?? `HTTP ${response.status}`;
+    const msg =
+      errObj?.detail && errObj?.error && errObj.detail !== errObj.error
+        ? `${errObj.error}: ${errObj.detail}`
+        : errObj?.error ?? errObj?.detail ?? `HTTP ${response.status}`;
     return { ok: false, error: msg, status: response.status, latencyMs };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - started);
@@ -428,4 +431,183 @@ export function formatPct(ratio: number | null): string {
 export function formatLiftInterval(interval: [number, number] | null): string {
   if (!interval) return "not reported";
   return `[${(interval[0] * 100).toFixed(1)}%, ${(interval[1] * 100).toFixed(1)}%]`;
+}
+
+/** Manual Feature-Flag Sandbox (/dev-api/*) & Plain-English Explainers */
+
+export type ShutdownModeName =
+  | "none"
+  | "prestop_sleep"
+  | "drain_then_exit"
+  | "sleep_then_drain";
+
+export type ProfileName = "short_api" | "long_requests";
+
+export interface DevHealth {
+  status: string;
+  sandbox_mode: string;
+  time_scale: number;
+  flagsmith_keys_used: boolean;
+}
+
+export interface ManualFlagState {
+  rehearsals_enabled: boolean;
+  shutdown_mode: ShutdownModeName;
+  prestop_sleep_seconds: number;
+  drain_timeout_seconds: number;
+  profile: ProfileName;
+  revision: number;
+  updated_at: string;
+}
+
+export interface ManualFlagUpdate {
+  rehearsals_enabled?: boolean;
+  shutdown_mode?: ShutdownModeName;
+  prestop_sleep_seconds?: number;
+  drain_timeout_seconds?: number;
+  profile?: ProfileName;
+}
+
+export interface SandboxRunResponse {
+  flags: ManualFlagState;
+  summary: RunSummary;
+  record: RunRecord;
+  time_scale: number;
+}
+
+export interface SandboxComparisonRow {
+  mode: ShutdownModeName;
+  summary: RunSummary;
+  record: RunRecord;
+}
+
+export interface SandboxCompareResponse {
+  flags: ManualFlagState;
+  time_scale: number;
+  comparisons: SandboxComparisonRow[];
+}
+
+export interface SandboxRunList {
+  schema_version: 1;
+  runs: RunSummary[];
+  records: Record<string, RunRecord>;
+}
+
+export const getDevHealth = () => fetchJson<DevHealth>("/dev-api/health");
+export const getManualFlags = () => fetchJson<ManualFlagState>("/dev-api/flags");
+export const updateManualFlags = (patch: ManualFlagUpdate) =>
+  fetchJson<ManualFlagState>("/dev-api/flags", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+export const triggerSandboxRun = (seed = 108, override_mode?: ShutdownModeName) =>
+  fetchJson<SandboxRunResponse>("/dev-api/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seed, ...(override_mode ? { override_mode } : {}) }),
+  });
+export const triggerCompareAll = (seed = 108) =>
+  fetchJson<SandboxCompareResponse>("/dev-api/compare-all", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seed }),
+  });
+export const getSandboxRuns = () => fetchJson<SandboxRunList>("/dev-api/runs");
+
+export interface ModeGuideItem {
+  id: ShutdownModeName;
+  label: string;
+  role: string;
+  riskTag: string;
+  tone: "ok" | "fail" | "warn" | "info";
+  plainEnglish: string;
+  whatHappensToUsers: string;
+  usesSleep: boolean;
+  usesDrain: boolean;
+}
+
+export const MODE_GUIDE: Record<ShutdownModeName, ModeGuideItem> = {
+  none: {
+    id: "none",
+    label: "No Protection (none)",
+    role: "Broken Baseline",
+    riskTag: "DROPS TRAFFIC",
+    tone: "fail",
+    plainEnglish: "Pod exits the instant Kubernetes sends SIGTERM — no sleep, no waiting for active requests.",
+    whatHappensToUsers: "Every request still running on the old pod is cut off immediately with a connection reset.",
+    usesSleep: false,
+    usesDrain: false,
+  },
+  prestop_sleep: {
+    id: "prestop_sleep",
+    label: "Sleep Only (prestop_sleep)",
+    role: "Control Strategy",
+    riskTag: "DROPS SLOW REQUESTS",
+    tone: "warn",
+    plainEnglish: "Waits during preStop so kube-proxy stops sending new traffic, then hard-exits on SIGTERM without draining.",
+    whatHappensToUsers: "Fast requests finish during the sleep, but slow requests (18–20 s) are still killed when SIGTERM hits.",
+    usesSleep: true,
+    usesDrain: false,
+  },
+  drain_then_exit: {
+    id: "drain_then_exit",
+    label: "Drain Only (drain_then_exit)",
+    role: "Treatment A",
+    riskTag: "LATE-ARRIVAL RISK",
+    tone: "info",
+    plainEnglish: "Skips the preStop sleep, stops accepting new connections immediately, and finishes requests already inside the pod.",
+    whatHappensToUsers: "Requests already started finish safely, but new requests arriving before Kubernetes removes the pod get rejected.",
+    usesSleep: false,
+    usesDrain: true,
+  },
+  sleep_then_drain: {
+    id: "sleep_then_drain",
+    label: "Sleep + Drain (sleep_then_drain)",
+    role: "Treatment B (Safest)",
+    riskTag: "SAFEST · 0 DROPS",
+    tone: "ok",
+    plainEnglish: "Sleeps for endpoint propagation, tells clients Connection: close, AND waits for every active request to finish.",
+    whatHappensToUsers: "Both fast and long requests complete cleanly with zero dropped responses while staying under the 60 s limit.",
+    usesSleep: true,
+    usesDrain: true,
+  },
+};
+
+export interface PlainVerdict {
+  headline: string;
+  detail: string;
+  tone: "ok" | "fail" | "warn";
+}
+
+export function describeRunVerdict(run: RunRecord): PlainVerdict {
+  const m = computeRunMetrics(run);
+  if (m.scheduled === 0) {
+    return {
+      headline: "NO TRAFFIC RECORDED",
+      detail: "This run has zero scheduled requests, so shutdown safety cannot be judged.",
+      tone: "warn",
+    };
+  }
+  if (m.failed === 0 && m.unobserved === 0) {
+    return {
+      headline: `ALL ${m.completed} OF ${m.scheduled} REQUESTS SAVED`,
+      detail: `Zero users lost their request during the pod replacement under ${run.assignment.assigned_mode}.`,
+      tone: "ok",
+    };
+  }
+  if (m.failed > 0) {
+    return {
+      headline: `${m.failed} OF ${m.scheduled} REQUESTS DROPPED`,
+      detail: `Only ${m.completed} succeeded; ${m.failed} failed during pod shutdown${
+        m.unobserved > 0 ? ` and ${m.unobserved} were never observed` : ""
+      }.`,
+      tone: "fail",
+    };
+  }
+  return {
+    headline: `INCOMPLETE DATA (${m.unobserved} UNKNOWN)`,
+    detail: `${m.completed} succeeded and 0 failed, but ${m.unobserved} requests never produced an observed answer (counted separately, never assumed safe).`,
+    tone: "warn",
+  };
 }
