@@ -81,7 +81,7 @@ def test_pending_receipt_is_inconclusive(tmp_path):
 
     assert report["receipts"]["pending"] == 1
     assert report["verdict"] == "inconclusive"
-    assert "1 conversion receipt(s) pending" in report["reasons"]
+    assert "1 conversion receipt(s) pending; run retry, then report" in report["reasons"]
 
 
 def test_errored_and_canceled_rows_without_ledger(tmp_path):
@@ -95,7 +95,7 @@ def test_errored_and_canceled_rows_without_ledger(tmp_path):
     report = build_comparison(root)
 
     assert (report["errored"], report["canceled"]) == (1, 1)
-    assert "1 run(s) errored" in report["reasons"]
+    assert not any("errored" in reason for reason in report["reasons"])
 
 
 def test_over_60s_from_ledger_timing(tmp_path):
@@ -122,3 +122,45 @@ def test_write_comparison_creates_json(tmp_path):
 
     assert path.name == "comparison.json"
     assert json.loads(path.read_text())["arms"]["prestop_sleep"]["assigned"] == 1
+
+
+def three_full_arms():
+    return floor_rows("prestop_sleep", 50, "c") + floor_rows("sleep_then_drain", 51, "s") + \
+        floor_rows("drain_then_exit", 50, "d")
+
+
+def test_rejected_receipt_excludes_only_that_run(tmp_path):
+    root = campaign(tmp_path, three_full_arms())
+    outbox = Outbox(outbox_path(root))
+    entry = outbox.append_queued("sim-short_api-s-0", "zero_dropped_requests", {}, 0)
+    outbox.append_final(entry.event_id, "rejected", "invalid_traits")
+
+    report = build_comparison(root)
+
+    assert report["arms"]["sleep_then_drain"]["valid"] == 50
+    assert report["arms"]["sleep_then_drain"]["conversions"] == 50
+    assert report["exclusions"] == {"delivery_rejected": 1}
+    assert report["verdict"] == "ready_for_analysis"
+
+
+def test_pending_receipt_excludes_run_and_blocks_until_retried(tmp_path):
+    root = campaign(tmp_path, three_full_arms())
+    Outbox(outbox_path(root)).append_queued("sim-short_api-s-0", "zero_dropped_requests", {}, 0)
+
+    report = build_comparison(root)
+
+    assert report["arms"]["sleep_then_drain"]["valid"] == 50
+    assert report["exclusions"] == {"delivery_pending": 1}
+    assert report["verdict"] == "inconclusive"
+
+
+def test_errored_runs_are_counted_but_do_not_block(tmp_path):
+    rows = three_full_arms() + [
+        {"run_id": "run-x", "identity": None, "seed": 1300, "status": "errored", "assigned_mode": None,
+         "eligible": False, "converted": False, "reason": None, "error": "TimeoutError"},
+    ]
+
+    report = build_comparison(campaign(tmp_path, rows))
+
+    assert report["errored"] == 1
+    assert report["verdict"] == "ready_for_analysis"

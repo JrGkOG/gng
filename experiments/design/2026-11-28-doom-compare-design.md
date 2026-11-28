@@ -59,9 +59,10 @@ The campaign directory persists across invocations:
   It prints names only and never the key.
 - `compare_report.py`: reads results, ledger timings and outbox reconciliation, then writes
   per-arm assigned, eligible and conversion counts, exclusions by reason, receipts (delivered, pending,
-  rejected), and the over-60 s guardrail rate (our own analysis), labelled separately. The verdict is
-  `inconclusive` with reasons whenever any arm is under the floor, receipts are pending or rejected,
-  or runs errored. It never claims a winner, because that is C08.
+  rejected), and the over-60 s guardrail rate (our own analysis), labelled separately. A run whose
+  conversion is rejected or still pending is excluded (`delivery_rejected`, `delivery_pending`), as
+  PROTOCOL §4 requires. The verdict is `inconclusive` with reasons whenever any arm is under the floor or
+  a receipt is still pending. Errored runs are counted but don't block the verdict (§4 exclusions). It never claims a winner, because that is C08.
 - `compare_cli.py`: `add_arguments` / `run_command` for the shared dispatcher. It does the kube wiring
   (deploy with Secret, relay to the Service, sample target binding) and nothing else.
 

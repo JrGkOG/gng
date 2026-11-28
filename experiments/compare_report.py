@@ -7,7 +7,9 @@ from pathlib import Path
 
 from experiments.compare_protocol import ARMS, FLOOR
 from experiments.compare_store import ledger_path, outbox_path, read_campaign, read_results
+from flagsmith_integration.conversion_outbox import PENDING, REJECTED, Outbox, event_id_for
 from flagsmith_integration.conversions import _reconcile_outbox
+from runner.scoring import CONVERSION
 from runner.ledger import EvidenceLedger
 
 GUARDRAIL_LIMIT_MS = 60_000
@@ -48,17 +50,25 @@ def _receipts(root: Path) -> dict:
     return {key: reconciled[key] for key in ("delivered", "pending", "rejected")}
 
 
-def _reasons(arms: dict, receipts: dict, errored: int) -> list[str]:
+def _with_delivery(row: dict, outbox: Outbox | None) -> dict:
+    """PROTOCOL section 4: a conversion that is rejected, or still pending, excludes its run."""
+    if outbox is None or not (row["eligible"] and row["converted"]):
+        return row
+    entry = outbox.get(event_id_for(row["identity"], CONVERSION))
+    status = entry.status if entry is not None else None
+    if status in (PENDING, REJECTED):
+        return row | {"eligible": False, "reason": f"delivery_{status}"}
+    return row
+
+
+def _reasons(arms: dict, exclusions: Counter) -> list[str]:
+    """Errored runs and rejected deliveries are counted exclusions (section 4), not blockers."""
     reasons = [
         f"{mode} has {arm['valid']} valid runs, below the floor of {FLOOR}"
         for mode, arm in arms.items() if arm["valid"] < FLOOR
     ]
-    if receipts["pending"]:
-        reasons.append(f"{receipts['pending']} conversion receipt(s) pending")
-    if receipts["rejected"]:
-        reasons.append(f"{receipts['rejected']} conversion receipt(s) rejected")
-    if errored:
-        reasons.append(f"{errored} run(s) errored")
+    if exclusions["delivery_pending"]:
+        reasons.append(f"{exclusions['delivery_pending']} conversion receipt(s) pending; run retry, then report")
     return reasons
 
 
@@ -67,12 +77,13 @@ def build_comparison(root: Path) -> dict:
     campaign = read_campaign(root)
     rows = read_results(root)
     ledger = EvidenceLedger(ledger_path(root)) if ledger_path(root).exists() else None
-    completed = [row for row in rows if row["status"] == "completed"]
+    outbox = Outbox(outbox_path(root)) if outbox_path(root).exists() else None
+    completed = [_with_delivery(row, outbox) for row in rows if row["status"] == "completed"]
     arms = {mode: _arm_summary([r for r in completed if r["assigned_mode"] == mode], ledger) for mode in ARMS}
     exclusions = Counter(row["reason"] for row in completed if not row["eligible"])
     errored = sum(1 for row in rows if row["status"] == "errored")
     receipts = _receipts(root)
-    reasons = _reasons(arms, receipts, errored)
+    reasons = _reasons(arms, exclusions)
     return {
         "protocol": campaign.protocol,
         "environment": campaign.environment,

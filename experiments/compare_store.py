@@ -84,8 +84,19 @@ def used_seeds(root: Path) -> frozenset[int]:
     )
 
 
+def _drop_partial_tail(path: Path) -> None:
+    """Remove a final line cut short by a crash, so the next append starts on a clean line."""
+    if not path.exists():
+        return
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        with path.open("r+b") as handle:
+            handle.truncate(data.rfind(b"\n") + 1)
+
+
 def append_result(root: Path, row: Mapping[str, object]) -> None:
     line = json.dumps(dict(row), sort_keys=True) + "\n"
+    _drop_partial_tail(Path(root) / RESULTS_FILE)
     with (Path(root) / RESULTS_FILE).open("a", encoding="utf-8") as handle:
         handle.write(line)
         handle.flush()

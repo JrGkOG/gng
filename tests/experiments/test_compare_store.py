@@ -64,3 +64,13 @@ def test_corrupt_middle_line_is_an_error(tmp_path):
 def test_paths_live_in_campaign(tmp_path):
     assert ledger_path(tmp_path) == tmp_path / "ledger.sqlite"
     assert outbox_path(tmp_path) == tmp_path / "conversions.outbox.jsonl"
+
+
+def test_append_after_truncated_line_keeps_results_readable(tmp_path):
+    append_result(tmp_path, {"run_id": "run-a"})
+    with (tmp_path / "results.jsonl").open("a") as handle:
+        handle.write('{"run_id": "run-b", "rea')
+
+    append_result(tmp_path, {"run_id": "run-c"})
+
+    assert [row["run_id"] for row in read_results(tmp_path)] == ["run-a", "run-c"]
