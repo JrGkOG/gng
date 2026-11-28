@@ -40,7 +40,7 @@ export interface EnvironmentResult {
   decision: { selected_mode: string | null; reason: DecisionReason; unresolved_between_arms: boolean; label: string };
   provenance: { native: string; guardrail: string };
 }
-export interface Results { protocol_version: "c06-v1"; synthetic: boolean; generated_at: string; environments: EnvironmentResult[] }
+export interface Results { protocol_version: "c06-v1" | "c06-v1-fallback"; synthetic: boolean; generated_at: string; environments: EnvironmentResult[] }
 
 export const REASON_TEXT: Record<DecisionReason, string> = {
   no_arm_qualified: "no strategy qualified",
