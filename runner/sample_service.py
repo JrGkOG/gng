@@ -40,7 +40,7 @@ def collect_service_evidence(
     directly to HTTP dispatch or rollout offsets on the runner's timeline.
     """
     completed: dict[str, bool] = {}
-    decisions: dict[tuple[str, str, bool], PodObservation] = {}
+    decisions: dict[tuple[str, str, str], PodObservation] = {}
     for observed_offset_ms, snapshot in captures:
         for line in snapshot.splitlines():
             if not line.lstrip().startswith("{"):
@@ -57,15 +57,15 @@ def collect_service_evidence(
             if row.get("event") == "shutdown_mode_applied" and pod_uid in original_pod_uids:
                 mode = row.get("applied_mode")
                 if isinstance(mode, str) and mode:
-                    decisions.setdefault(
-                        (pod_uid, mode, bool(row.get("fallback_reason"))),
-                        PodObservation(
-                            pod_uid,
-                            "shutdown_mode_fallback" if row.get("fallback_reason") else "shutdown_mode_applied",
-                            observed_offset_ms,
-                            mode,
-                        ),
-                    )
+                    kind = "shutdown_mode_fallback" if row.get("fallback_reason") else "shutdown_mode_applied"
+                    decisions.setdefault((pod_uid, mode, kind), PodObservation(pod_uid, kind, observed_offset_ms, mode))
+                    notes = row.get("clamp_notes")
+                    if isinstance(notes, list) and any(
+                        isinstance(note, str) and note.startswith(("sleep_", "drain_", "prestop_sleep_seconds:"))
+                        for note in notes
+                    ):
+                        kind = "shutdown_timing_warning"
+                        decisions.setdefault((pod_uid, mode, kind), PodObservation(pod_uid, kind, observed_offset_ms, mode))
             if row.get("event") == "request_completed":
                 request_id, status = row.get("request_id"), row.get("http_status")
                 if not isinstance(request_id, str) or not request_id:
