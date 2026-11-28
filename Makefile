@@ -37,7 +37,11 @@ test:
 	$(PY) -m pytest -q tests
 	cd web && npm test --silent
 
+DEMO_RUNS := artifacts/demo/runs
+
 api:
+	@if [ -z "$$DR_DOOM_RUNS_DIR" ] && ls $(DEMO_RUNS)/run-record-*.json >/dev/null 2>&1; then \
+	  echo "Serving runs from $(DEMO_RUNS) (from make demo-offline)"; export DR_DOOM_RUNS_DIR=$(DEMO_RUNS); fi; \
 	$(VENV)/bin/uvicorn api.dr_doom_api.app:app --port 8000
 
 web:
@@ -53,8 +57,13 @@ demo-offline:
 	else KIND_CLUSTER_NAME=$(CLUSTER) bash deploy/build_image.sh; fi
 	mkdir -p artifacts/demo
 	KIND_CLUSTER_NAME=$(CLUSTER) $(PY) -m runner.ci.kind_smoke --lanes 1 | tee artifacts/demo/kind-smoke.json
-	@echo "Offline rollout done (SIMULATED TRAFFIC, no Flagsmith). Evidence: artifacts/demo/kind-smoke.json"
-	@echo "Next: 'make api' and 'make web' in two terminals, then open http://localhost:5173"
+	@rm -rf artifacts/demo/rehearse && mkdir -p $(DEMO_RUNS)
+	$(PY) -m doom rehearse --context kind-$(CLUSTER) --profile short_api --seed 1 \
+	  --image dr-doom-sample:local --out artifacts/demo/rehearse; \
+	  rc=$$?; cp artifacts/demo/rehearse/run-record-*.json $(DEMO_RUNS)/ 2>/dev/null; \
+	  [ $$rc -le 2 ] || exit $$rc
+	@echo "Offline rollout done (SIMULATED TRAFFIC, no Flagsmith). Evidence: artifacts/demo/kind-smoke.json, $(DEMO_RUNS)/"
+	@echo "Next: 'make api' (serves $(DEMO_RUNS)) and 'make web' in two terminals, then open http://localhost:5173"
 
 demo:
 	@test -f .env || { echo "Live route needs .env with FLAGSMITH_ENVIRONMENT_KEY (never commit it)"; exit 1; }

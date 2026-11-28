@@ -13,8 +13,8 @@ Needs Docker (running), kind, kubectl, [uv](https://docs.astral.sh/uv/) and Node
 ```bash
 make setup          # Python 3.12 venv + pinned deps, web deps
 make test           # all Python suites + web tests
-make demo-offline   # kind cluster, sample image, offline rollout; no Flagsmith key
-make api            # terminal 1: API on :8000
+make demo-offline   # kind cluster, sample image, offline rollout + one `doom rehearse` run; no Flagsmith key
+make api            # terminal 1: API on :8000 (serves artifacts/demo/runs if demo-offline wrote one)
 make web            # terminal 2: UI on http://localhost:5173
 make demo-down      # remove the kind cluster
 ```
