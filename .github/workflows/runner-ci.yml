@@ -27,7 +27,7 @@ jobs:
   offline-kind:
     runs-on: ubuntu-24.04
     needs: python
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Check sample deployment availability
@@ -64,6 +64,22 @@ jobs:
           kind create cluster --name "$KIND_CLUSTER_NAME" --config deploy/kind-config.yaml --wait 120s
           bash deploy/build_image.sh
           python -m runner.ci.kind_smoke --lanes 1 | tee artifacts/ci/kind-smoke.json
+      - name: Run offline doom replay repair verification (no Flagsmith key)
+        if: steps.sample.outputs.available == 'true'
+        env:
+          KIND_CLUSTER_NAME: doom-ci
+          IMAGE_NAME: dr-doom-sample:local
+        run: |
+          mkdir -p artifacts/ci/replay
+          python -m reducer \
+            --stamp-recipe reducer/fixtures/reduced-failing-recipe.example.yaml \
+            --digest-file artifacts/image-digest.json \
+            --output-yaml artifacts/ci/replay/recipe-6req.yaml
+          python -m doom replay artifacts/ci/replay/recipe-6req.yaml \
+            --context "kind-${KIND_CLUSTER_NAME}" \
+            --image "${IMAGE_NAME}" \
+            --repair-mode sleep_then_drain \
+            --output-dir artifacts/ci/replay
       - name: Package the verified offline image
         if: steps.sample.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
