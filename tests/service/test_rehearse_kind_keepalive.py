@@ -210,3 +210,59 @@ def test_build_live_flip_report_verifies_live_mode_and_revision_change() -> None
     assert report["mode_changed"] is True
     assert report["revision_changed"] is True
     assert report["flag_flip_verified"] is True
+
+
+def _flip_rollout(uid: str, mode: str, revision: str | None, *, fallback: str | None = None) -> dict:
+    return reconcile_rehearsal_result(
+        mode="live-flip",
+        keepalive_mode="non-pooled",
+        namespace="demo",
+        run_id="g1-live-flip-np",
+        image="dr-doom-sample:local",
+        old_pod_uid=uid,
+        wall_start=1_700_000_000.0,
+        durations_s={"whole_rehearsal": 20.0},
+        client_rows=[],
+        evidence=[
+            {
+                "event": "shutdown_mode_applied",
+                "applied_mode": mode,
+                "variant": mode,
+                "evaluation_source": "fallback_local_unavailable" if fallback else "local",
+                "cache_revision": revision,
+                "exposure_status": "not_in_experiment",
+                "fallback_reason": fallback,
+            },
+            {"event": "process_exiting"},
+        ],
+    )
+
+
+def test_live_flip_revision_change_without_mode_change_is_not_verified() -> None:
+    # Someone edited the environment, but this identity's applied mode did not change.
+    report = build_live_flip_report(
+        _flip_rollout("pod-1", "prestop_sleep", "rev-1"),
+        _flip_rollout("pod-2", "prestop_sleep", "rev-2"),
+    )
+    assert report["revision_changed"] is True
+    assert report["mode_changed"] is False
+    assert report["flag_flip_verified"] is False
+
+
+def test_live_flip_mode_change_without_new_revision_is_not_verified() -> None:
+    report = build_live_flip_report(
+        _flip_rollout("pod-1", "prestop_sleep", "rev-1"),
+        _flip_rollout("pod-2", "sleep_then_drain", "rev-1"),
+    )
+    assert report["mode_changed"] is True
+    assert report["flag_flip_verified"] is False
+
+
+def test_live_flip_mode_change_via_fallback_is_not_verified() -> None:
+    report = build_live_flip_report(
+        _flip_rollout("pod-1", "sleep_then_drain", "rev-1"),
+        _flip_rollout("pod-2", "prestop_sleep", None, fallback="local_environment_unavailable"),
+    )
+    assert report["mode_changed"] is True
+    assert report["both_evaluated_from_live_local_cache"] is False
+    assert report["flag_flip_verified"] is False

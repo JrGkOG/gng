@@ -19,7 +19,7 @@ make web            # terminal 2: UI on http://localhost:5173
 make demo-down      # remove the kind cluster
 ```
 
-`make demo-offline IMAGE_TAR=path/to/sample-image.tar.gz` loads the image from the CI artifact (checksum verified) instead of building it. `make demo` is the live Flagsmith route; it needs a git-ignored `.env` with the server-side key and C's bootstrap script, and stops with a clear message until both exist.
+`make demo-offline IMAGE_TAR=path/to/sample-image.tar.gz` loads the image from the CI artifact (checksum verified) instead of building it. `make demo` requires a git-ignored `.env` with `FLAGSMITH_MANAGEMENT_API_KEY` and the C12 bootstrap script. Once available, the script provisions Flagsmith resources and writes `FLAGSMITH_ENVIRONMENT_KEY` into `.env`. The target then runs `make demo-offline`. The live Flagsmith rehearsal entry point is pending.
 
 ## The `doom` command
 

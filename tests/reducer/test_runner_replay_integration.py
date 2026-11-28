@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from reducer.engine import BoundedReducer
 from reducer.models import ReductionLabel, StoppingReason
 from runner.evidence import PodObservation, RequestObservation, RequestOutcome
 from runner.rehearsal import RehearsalEvidence, RolloutEvidence
-from runner.replay import ReplayRecipe, ReplayResult, load_recipe, replay
+from runner.replay import ReplayRecipe, ReplayResult, ReplayVerdict, load_recipe, replay
 from runner.rollout import RolloutTiming
 from runner.traffic import TimedObservation
 
@@ -237,3 +238,186 @@ async def test_reducer_namespace_accepts_reduce_names_with_uid_guarded_cleanup()
     assert core.created == ["reduce-1-init-01-abc123-b"]
     assert core.deleted == [("reduce-1-init-01-abc123-b", "uid-reduce-1")]
     assert core.exists is False
+
+
+def test_resolve_kube_target_uses_explicit_env_and_active_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from kubernetes import config as k8s_config
+
+    from reducer.runner_bridge import _resolve_kube_target
+
+    cfg = tmp_path / "kubeconfig"
+    cfg.write_text("apiVersion: v1\n", encoding="utf-8")
+
+    path, ctx = _resolve_kube_target(str(cfg), "kind-doom-ci")
+    assert path == cfg
+    assert ctx == "kind-doom-ci"
+
+    monkeypatch.setenv("KUBECONFIG", f"{cfg}:/unused/other")
+    monkeypatch.setattr(
+        k8s_config,
+        "list_kube_config_contexts",
+        lambda config_file=None: ([], {"name": "kind-dr-doom"}),
+    )
+    path2, ctx2 = _resolve_kube_target(None, None)
+    assert path2 == cfg
+    assert ctx2 == "kind-dr-doom"
+
+
+@pytest.mark.asyncio
+async def test_kind_replay_callable_uses_shared_clock_relay_and_rehearse(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`kind_replay_callable` must drive traffic via `service_via_relay` + `rehearse` on one clock."""
+    from contextlib import asynccontextmanager, contextmanager
+    from types import SimpleNamespace
+
+    from kubernetes import client as k8s_client, config as k8s_config
+
+    import deploy.adapter as deploy_adapter
+    import reducer.runner_bridge as bridge
+    import runner.kind_service as kind_service
+    import runner.kube_rollout as kube_rollout
+    import runner.rehearsal as rehearsal_mod
+    import runner.sample_service as sample_service_mod
+    import runner.traffic as traffic_mod
+    from runner.evidence import PodObservation, RequestObservation, RequestOutcome
+    from runner.rehearsal import RehearsalEvidence, RolloutEvidence
+    from runner.rollout import RolloutTiming
+    from runner.traffic import TimedObservation
+
+    kubeconfig = tmp_path / "kind.kubeconfig"
+    kubeconfig.write_text("apiVersion: v1\n", encoding="utf-8")
+
+    @contextmanager
+    def fake_api_client(config_file=None, context=None):
+        assert config_file == str(kubeconfig)
+        assert context == "kind-doom-ci"
+        yield object()
+
+    class FakeCore:
+        def list_namespaced_pod(self, namespace: str, label_selector: str = "", _request_timeout: int = 5):
+            return SimpleNamespace(items=[SimpleNamespace(metadata=SimpleNamespace(name="sample-old"))])
+
+    @asynccontextmanager
+    async def fake_namespace(core, name: str, *, cleanup_timeout_seconds: float = 90.0):
+        yield name
+
+    class FakeDeployer:
+        def __init__(self, core_v1=None, apps_v1=None, env_file=None) -> None:
+            pass
+
+        def deploy(self, request, ready_timeout_seconds: int = 120):
+            return SimpleNamespace(
+                deployment_name=request.deployment_name,
+                service_name=request.service_name,
+                service_target=f"http://{request.service_name}.{request.namespace}.svc.cluster.local:8080",
+                service_port=8080,
+                pod_uids=["old-uid-1"],
+            )
+
+    relay_calls: list[dict[str, Any]] = []
+
+    @asynccontextmanager
+    async def fake_service_via_relay(core, **kwargs):
+        relay_calls.append(kwargs)
+        yield "http://127.0.0.1:49999"
+
+    @asynccontextmanager
+    async def fake_open_client(settings):
+        yield object()
+
+    rehearse_phases: list[bool] = []
+    observe_started_at: list[float] = []
+
+    async def fake_observe_rollout(
+        apps, core, *, namespace, deployment, pod_selector, started_at,
+        observation_timeout_seconds, capture_logs, endpoints,
+    ):
+        observe_started_at.append(started_at)
+        return RolloutEvidence(
+            events=(PodObservation("old-uid-1", "deleted", 16000),),
+            timing=RolloutTiming(1000, 3500, 16000),
+        )
+
+    class FakePodLogCapture:
+        def __init__(self, core, namespace: str, started_at: float) -> None:
+            self.started_at = started_at
+
+        async def capture(self, pod_names) -> None:
+            pass
+
+        def evidence(self, run_id: str, original_pod_uids: frozenset[str]):
+            return SimpleNamespace(
+                shutdown_events=(
+                    PodObservation("old-uid-1", "shutdown_mode_applied", 3600, "prestop_sleep"),
+                )
+            )
+
+    async def fake_rehearse(plan, settings, http_client, *, build_request, rollout, deadline_seconds):
+        rehearse_phases.append(rollout is not None)
+        if rollout is None:
+            rows = tuple(
+                TimedObservation(
+                    RequestObservation(r.request_id, RequestOutcome.COMPLETED, 200, None, 10, 100),
+                    10,
+                    100,
+                    "old-uid-1",
+                    True,
+                )
+                for r in plan.requests
+            )
+            return RehearsalEvidence(requests=rows, rollout=None)
+        rollout_ev = await rollout(123.45)
+        rows = tuple(
+            TimedObservation(
+                RequestObservation(
+                    r.request_id,
+                    RequestOutcome.FAILED if r.duration_ms >= 18000 else RequestOutcome.COMPLETED,
+                    None if r.duration_ms >= 18000 else 200,
+                    "protocol_error" if r.duration_ms >= 18000 else None,
+                    r.offered_offset_ms,
+                    16100 if r.duration_ms >= 18000 else r.offered_offset_ms + r.duration_ms,
+                ),
+                r.offered_offset_ms,
+                16100 if r.duration_ms >= 18000 else r.offered_offset_ms + r.duration_ms,
+                None if r.duration_ms >= 18000 else "old-uid-1",
+                r.duration_ms < 18000,
+            )
+            for r in plan.requests
+        )
+        return RehearsalEvidence(requests=rows, rollout=rollout_ev)
+
+    monkeypatch.setattr(k8s_config, "new_client_from_config", fake_api_client)
+    monkeypatch.setattr(k8s_client, "CoreV1Api", lambda api: FakeCore())
+    monkeypatch.setattr(k8s_client, "AppsV1Api", lambda api: object())
+    monkeypatch.setattr(k8s_client, "DiscoveryV1Api", lambda api: object())
+    monkeypatch.setattr(bridge, "_reducer_namespace", fake_namespace)
+    monkeypatch.setattr(deploy_adapter, "KubernetesDeploymentAdapter", FakeDeployer)
+    monkeypatch.setattr(kind_service, "service_via_relay", fake_service_via_relay)
+    monkeypatch.setattr(traffic_mod, "open_client", fake_open_client)
+    monkeypatch.setattr(kube_rollout, "observe_rollout", fake_observe_rollout)
+    monkeypatch.setattr(sample_service_mod, "PodLogCapture", FakePodLogCapture)
+    monkeypatch.setattr(rehearsal_mod, "rehearse", fake_rehearse)
+
+    recipe = bridge.build_reproducible_failing_recipe(
+        image_digest="sha256:" + "ab" * 32,
+        shutdown_mode="prestop_sleep",
+    )
+    replay_fn = bridge.kind_replay_callable(
+        image_name="dr-doom-sample:local",
+        kubeconfig=str(kubeconfig),
+        context="kind-doom-ci",
+    )
+    result = await replay_fn(recipe, "reduce-test-clock")
+
+    assert result.verdict is ReplayVerdict.FAIL
+    assert result.reason == "failure_predicate_matched"
+    assert rehearse_phases == [False, True]
+    assert observe_started_at == [123.45]
+    assert len(relay_calls) == 2
+    assert relay_calls[0]["kubeconfig"] == kubeconfig
+    assert relay_calls[0]["context"] == "kind-doom-ci"
+    assert result.rollout is not None
+    assert [e.kind for e in result.rollout.rollout.events] == ["shutdown_mode_applied", "deleted"]

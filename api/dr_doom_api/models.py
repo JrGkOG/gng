@@ -194,7 +194,7 @@ class EnvironmentResult(Strict):
 
 class Results(Strict):
     """C06 results payload, PROTOCOL.md section 7 (C/D interface v1)."""
-    protocol_version: Literal["c06-v1"]
+    protocol_version: Literal["c06-v1", "c06-v1-fallback"]
     synthetic: bool
     generated_at: datetime
     environments: list[EnvironmentResult]

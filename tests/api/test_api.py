@@ -83,3 +83,12 @@ def test_unknown_fields_are_dropped_and_logged(tmp_path, caplog):
 
 def test_health():
     assert client().get("/health").json() == {"status": "ok"}
+
+
+def test_fallback_protocol_results_are_served(tmp_path):
+    data = _fixture()
+    data["protocol_version"] = "c06-v1-fallback"
+    f = tmp_path / "results.json"
+    f.write_text(json.dumps(data))
+    r = client(results_file=f).get("/api/v1/results")
+    assert r.status_code == 200 and r.json()["protocol_version"] == "c06-v1-fallback"
