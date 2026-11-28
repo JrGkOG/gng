@@ -171,7 +171,7 @@ body:not(.custom-cursor) .cur-dot, body:not(.custom-cursor) .cur-ring { display:
 .progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 60; background: var(--lime);
   transform-origin: left; transform: scaleX(var(--progress, 0)); box-shadow: 0 0 10px var(--lime); }
 .hero h1 { transform: translateY(calc(var(--hero, 0) * -80px)); opacity: calc(1 - var(--hero, 0) * .7); }
-.hero .stats { transform: translateY(calc(var(--hero, 0) * 40px)); }
+.hero .stats, .hero .synth-note { transform: translateY(calc(var(--hero, 0) * 40px)); }
 .hero h1 em { letter-spacing: calc(var(--hero, 0) * .08em); }
 
 /* card tilt + spotlight */
