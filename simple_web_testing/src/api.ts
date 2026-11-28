@@ -1,0 +1,431 @@
+/**
+ * Typed client and pure metric helpers for Dr Doom's read-only FastAPI v1 backend
+ * (`api/dr_doom_api/app.py` & `api/dr_doom_api/models.py`).
+ *
+ * Truthfulness invariants:
+ * - Never fabricate missing/null measurements; unobserved timestamps render as null / N/A.
+ * - Completed, failed, and unobserved requests are always kept strictly separate.
+ * - Supports both `c06-v1` and `c06-v1-fallback` protocol payloads cleanly.
+ */
+
+export type RunState = "pending" | "running" | "completed" | "canceled" | "error";
+
+export interface ClientSettings {
+  http_version: "1.1";
+  concurrency: number;
+  max_connections: number;
+  max_keepalive_connections: number;
+  timeout_ms: number;
+}
+
+export interface Assignment {
+  identity: string;
+  assigned_mode: string;
+}
+
+export interface RequestEvent {
+  request_id: string;
+  offered_offset_ms: number;
+  planned_duration_ms: number;
+  sent_offset_ms: number | null;
+  accepted_offset_ms: number | null;
+  finished_offset_ms: number | null;
+  outcome: "completed" | "failed" | "unobserved";
+  http_status: number | null;
+  error_kind: string | null;
+  pod_uid: string | null;
+}
+
+export interface PodEvent {
+  pod_uid: string;
+  kind: string;
+  offset_ms: number;
+  applied_mode: string | null;
+}
+
+export interface Rollout {
+  old_pod_uids: string[];
+  planned_offset_ms: number | null;
+  patch_ack_offset_ms: number | null;
+  deployment_complete_offset_ms: number | null;
+  guardrail_complete_offset_ms: number | null;
+}
+
+export interface RunRecord {
+  schema_version: 1;
+  synthetic: boolean;
+  run_id: string;
+  state: RunState;
+  profile: string;
+  seed: number;
+  client_settings: ClientSettings;
+  assignment: Assignment;
+  requests: RequestEvent[];
+  pod_events: PodEvent[];
+  rollout: Rollout | null;
+  errors: string[];
+  exclusions: string[];
+  artifacts: string[];
+}
+
+export interface RunSummary {
+  run_id: string;
+  state: RunState;
+  profile: string;
+  synthetic: boolean;
+  assigned_mode: string;
+  requests_total: number;
+  requests_completed: number;
+  requests_failed: number;
+  requests_unobserved: number;
+}
+
+export interface RunList {
+  schema_version: 1;
+  runs: RunSummary[];
+}
+
+export interface ExcludedRuns {
+  fallback: number;
+  timing_warning: number;
+  mode_mismatch: number;
+  evidence: number;
+  delivery: number;
+}
+
+export interface NativeStatistics {
+  win_probability_vs_control: number | null;
+  lift_interval: [number, number] | null;
+}
+
+export interface ArmResult {
+  mode: string;
+  role: string;
+  valid_runs: number;
+  conversions: number;
+  excluded: ExcludedRuns;
+  native: NativeStatistics;
+  guardrail_over_60s_rate: number | null;
+}
+
+export type DecisionReason =
+  | "no_arm_qualified"
+  | "one_arm_qualified"
+  | "both_qualified_pairwise_winner"
+  | "both_qualified_default_unresolved"
+  | "insufficient_sample"
+  | "srm_warning";
+
+export interface EnvironmentResult {
+  environment: string;
+  profile: string;
+  arms: ArmResult[];
+  srm_warning: boolean;
+  pairwise: {
+    computed: boolean;
+    p_a_beats_b: number | null;
+    label: string;
+  };
+  decision: {
+    selected_mode: string | null;
+    reason: DecisionReason;
+    unresolved_between_arms: boolean;
+    label: string;
+  };
+  provenance: {
+    native: string;
+    guardrail: string;
+  };
+}
+
+export interface Results {
+  protocol_version: string;
+  synthetic: boolean;
+  generated_at: string;
+  environments: EnvironmentResult[];
+}
+
+export interface HealthStatus {
+  status: string;
+}
+
+export type Fetched<T> =
+  | { ok: true; data: T; status: number; latencyMs: number }
+  | { ok: false; error: string; status: number | null; latencyMs: number };
+
+export const REASON_LABELS: Record<DecisionReason, string> = {
+  no_arm_qualified: "No strategy beat control under all 4 criteria",
+  one_arm_qualified: "Exactly one strategy qualified over control",
+  both_qualified_pairwise_winner: "Both strategies beat control; pairwise ledger check picked one",
+  both_qualified_default_unresolved: "Both strategies beat control; pairwise unresolved, default stands",
+  insufficient_sample: "Not enough scored runs yet (floor: 50 valid runs/arm)",
+  srm_warning: "Sample Ratio Mismatch (SRM) detected; decision withheld",
+};
+
+export async function fetchJson<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<Fetched<T>> {
+  const started = performance.now();
+  try {
+    const response = await fetch(path, init);
+    const latencyMs = Math.round(performance.now() - started);
+    const text = await response.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    if (response.ok) {
+      return { ok: true, data: parsed as T, status: response.status, latencyMs };
+    }
+    const errObj = parsed as { error?: string; detail?: string } | null;
+    const msg = errObj?.error ?? errObj?.detail ?? `HTTP ${response.status}`;
+    return { ok: false, error: msg, status: response.status, latencyMs };
+  } catch (err) {
+    const latencyMs = Math.round(performance.now() - started);
+    return {
+      ok: false,
+      error: `api_unreachable: ${err instanceof Error ? err.message : String(err)}`,
+      status: null,
+      latencyMs,
+    };
+  }
+}
+
+export const getHealth = () => fetchJson<HealthStatus>("/health");
+export const getRuns = () => fetchJson<RunList>("/api/v1/runs");
+export const getRun = (runId: string) =>
+  fetchJson<RunRecord>(`/api/v1/runs/${encodeURIComponent(runId)}`);
+export const getResults = () => fetchJson<Results>("/api/v1/results");
+export const probeStartRun = () =>
+  fetchJson<unknown>("/api/v1/runs", { method: "POST" });
+
+/** Pure metric helpers */
+
+export function excludedTotal(arm: ArmResult): number {
+  const e = arm.excluded;
+  return e.fallback + e.timing_warning + e.mode_mismatch + e.evidence + e.delivery;
+}
+
+export function conversionRate(arm: ArmResult): number | null {
+  if (arm.valid_runs <= 0) return null;
+  return arm.conversions / arm.valid_runs;
+}
+
+export interface RolloutClocks {
+  patchAckMs: number | null;
+  deploymentCompleteMs: number | null;
+  guardrailCompleteMs: number | null;
+  deploymentDurationMs: number | null;
+  guardrailDurationMs: number | null;
+  guardrailOver60s: boolean | null;
+}
+
+export function computeRolloutClocks(rollout: Rollout | null): RolloutClocks {
+  if (!rollout) {
+    return {
+      patchAckMs: null,
+      deploymentCompleteMs: null,
+      guardrailCompleteMs: null,
+      deploymentDurationMs: null,
+      guardrailDurationMs: null,
+      guardrailOver60s: null,
+    };
+  }
+  const patch = rollout.patch_ack_offset_ms;
+  const deploy = rollout.deployment_complete_offset_ms;
+  const guardrail = rollout.guardrail_complete_offset_ms;
+  const deploymentDurationMs =
+    patch !== null && deploy !== null && deploy >= patch ? deploy - patch : null;
+  const guardrailDurationMs =
+    patch !== null && guardrail !== null && guardrail >= patch ? guardrail - patch : null;
+  return {
+    patchAckMs: patch,
+    deploymentCompleteMs: deploy,
+    guardrailCompleteMs: guardrail,
+    deploymentDurationMs,
+    guardrailDurationMs,
+    guardrailOver60s: guardrailDurationMs === null ? null : guardrailDurationMs > 60_000,
+  };
+}
+
+export interface LatencyStats {
+  observedCount: number;
+  minMs: number | null;
+  medianMs: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+}
+
+export interface RunMetrics {
+  scheduled: number;
+  completed: number;
+  failed: number;
+  unobserved: number;
+  completionRate: number | null;
+  failureRate: number | null;
+  appliedModes: string[];
+  modeMatchesAssigned: boolean | null;
+  latency: LatencyStats;
+  errorKinds: Record<string, number>;
+  maxTimelineMs: number;
+}
+
+export function requestDurationMs(req: RequestEvent): number | null {
+  if (req.sent_offset_ms === null || req.finished_offset_ms === null) return null;
+  if (req.finished_offset_ms < req.sent_offset_ms) return null;
+  return req.finished_offset_ms - req.sent_offset_ms;
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
+export function computeRunMetrics(run: RunRecord): RunMetrics {
+  let completed = 0;
+  let failed = 0;
+  let unobserved = 0;
+  const durations: number[] = [];
+  const errorKinds: Record<string, number> = {};
+  let maxTimelineMs = 0;
+
+  for (const r of run.requests) {
+    if (r.outcome === "completed") completed += 1;
+    else if (r.outcome === "failed") failed += 1;
+    else unobserved += 1;
+
+    if (r.error_kind) {
+      errorKinds[r.error_kind] = (errorKinds[r.error_kind] ?? 0) + 1;
+    }
+
+    const dur = requestDurationMs(r);
+    if (dur !== null && r.outcome === "completed") {
+      durations.push(dur);
+    }
+
+    const candidates = [
+      r.offered_offset_ms + r.planned_duration_ms,
+      r.sent_offset_ms ?? 0,
+      r.finished_offset_ms ?? 0,
+    ];
+    for (const c of candidates) {
+      if (c > maxTimelineMs) maxTimelineMs = c;
+    }
+  }
+
+  for (const pe of run.pod_events) {
+    if (pe.offset_ms > maxTimelineMs) maxTimelineMs = pe.offset_ms;
+  }
+  if (run.rollout) {
+    for (const v of [
+      run.rollout.planned_offset_ms,
+      run.rollout.patch_ack_offset_ms,
+      run.rollout.deployment_complete_offset_ms,
+      run.rollout.guardrail_complete_offset_ms,
+    ]) {
+      if (v !== null && v > maxTimelineMs) maxTimelineMs = v;
+    }
+  }
+
+  durations.sort((a, b) => a - b);
+  const latency: LatencyStats =
+    durations.length > 0
+      ? {
+          observedCount: durations.length,
+          minMs: durations[0],
+          medianMs: percentile(durations, 50),
+          p95Ms: percentile(durations, 95),
+          maxMs: durations[durations.length - 1],
+        }
+      : { observedCount: 0, minMs: null, medianMs: null, p95Ms: null, maxMs: null };
+
+  const appliedModes = Array.from(
+    new Set(
+      run.pod_events
+        .map((e) => e.applied_mode)
+        .filter((m): m is string => typeof m === "string" && m.length > 0),
+    ),
+  );
+  const modeMatchesAssigned =
+    appliedModes.length === 0
+      ? null
+      : appliedModes.every((m) => m === run.assignment.assigned_mode);
+
+  const scheduled = run.requests.length;
+  return {
+    scheduled,
+    completed,
+    failed,
+    unobserved,
+    completionRate: scheduled > 0 ? completed / scheduled : null,
+    failureRate: scheduled > 0 ? failed / scheduled : null,
+    appliedModes,
+    modeMatchesAssigned,
+    latency,
+    errorKinds,
+    maxTimelineMs: Math.max(1, maxTimelineMs),
+  };
+}
+
+export interface TimelineEntry {
+  id: string;
+  offsetMs: number | null;
+  category: "pod" | "request" | "unobserved";
+  badge: string;
+  detail: string;
+  tone: "ok" | "fail" | "warn" | "info";
+}
+
+export function buildTimeline(run: RunRecord): TimelineEntry[] {
+  const entries: TimelineEntry[] = [
+    ...run.pod_events.map((p, idx) => ({
+      id: `pod-${idx}-${p.pod_uid}-${p.offset_ms}`,
+      offsetMs: p.offset_ms,
+      category: "pod" as const,
+      badge: "POD",
+      detail: `${p.kind}${p.applied_mode ? ` -> ${p.applied_mode}` : ""} (${p.pod_uid})`,
+      tone: (p.kind === "shutdown_mode_applied" ? "info" : "ok") as "info" | "ok",
+    })),
+    ...run.requests.map((r) => {
+      const missingTime = r.sent_offset_ms === null;
+      const tone: TimelineEntry["tone"] =
+        r.outcome === "completed" ? "ok" : r.outcome === "failed" ? "fail" : "warn";
+      const suffix = [
+        r.http_status !== null ? `HTTP ${r.http_status}` : null,
+        r.error_kind ? `error=${r.error_kind}` : null,
+        r.pod_uid ? `pod=${r.pod_uid}` : null,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      return {
+        id: `req-${r.request_id}`,
+        offsetMs: r.sent_offset_ms,
+        category: missingTime ? ("unobserved" as const) : ("request" as const),
+        badge: r.outcome === "completed" ? "REQ OK" : r.outcome === "failed" ? "REQ FAIL" : "UNOBS",
+        detail: `${r.request_id}: ${r.outcome}${suffix ? ` (${suffix})` : ""}`,
+        tone,
+      };
+    }),
+  ];
+  return entries.sort((a, b) => (a.offsetMs ?? Number.POSITIVE_INFINITY) - (b.offsetMs ?? Number.POSITIVE_INFINITY));
+}
+
+export function formatMs(ms: number | null): string {
+  if (ms === null) return "N/A";
+  if (ms >= 10_000) return `${(ms / 1000).toFixed(2)} s (${ms} ms)`;
+  return `${ms} ms`;
+}
+
+export function formatPct(ratio: number | null): string {
+  if (ratio === null) return "not reported";
+  return `${(ratio * 100).toFixed(1)}%`;
+}
+
+export function formatLiftInterval(interval: [number, number] | null): string {
+  if (!interval) return "not reported";
+  return `[${(interval[0] * 100).toFixed(1)}%, ${(interval[1] * 100).toFixed(1)}%]`;
+}
