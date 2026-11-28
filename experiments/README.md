@@ -22,7 +22,8 @@ Flagsmith assigns every arm. The command never chooses or forces a mode. Before 
 - the context is a registered local kind cluster;
 - the server key (environment or git-ignored `.env`) belongs to the named environment, `lab-short` for
   short_api or `lab-long` for long_requests;
-- `shutdown_mode` has control `prestop_sleep` and variants `sleep_then_drain` / `drain_then_exit`;
+- `shutdown_mode` has an active experiment with control `prestop_sleep` and variants
+  `sleep_then_drain` / `drain_then_exit` at equal-thirds allocation;
 - sleep is 12 and drain is 25;
 - `rehearsals_enabled` is on and fresh.
 
@@ -40,7 +41,8 @@ Campaign directory:
 | `conversions.outbox.jsonl` | C05 durable delivery log |
 | `comparison.json` | `report` output: per-arm counts, exclusions, receipts, over-60 s guardrail (our own analysis) and `ready_for_analysis` or `inconclusive` with reasons |
 
-The report never names a winner; that is C08. The Flagsmith Experiment and Metric
+The report labels native evidence unverified and evaluates readiness from local evidence only.
+It does not select a winner. The Flagsmith Experiment and Metric
 (`zero_dropped_requests`, Occurrence, higher) cannot be read with a server key, so they are checked by hand
 in the dashboard. Exit codes: 0 all runs completed, 1 some runs errored or were canceled, 2 refused.
 Results rows are written when a batch finishes, so use batches of 10–20 runs.

@@ -26,6 +26,24 @@ def _states(doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {state["feature"]["name"]: state for state in doc.get("feature_states", [])}
 
 
+def active_experiment(doc: Mapping[str, Any]) -> tuple[int, Mapping[str, Any]]:
+    # In a targeted rollout the environment default may be outside the experiment.
+    # The active allocation lives on the rollout segment's feature state.
+    project = doc.get("project") or {}
+    candidates = [_states(doc).get("shutdown_mode", {})]
+    candidates.extend(_states(segment).get("shutdown_mode", {}) for segment in project.get("segments", []))
+    active = []
+    for state in candidates:
+        metadata = state.get("metadata") or {}
+        experiment = metadata.get("experiment") or {}
+        experiment_id = experiment.get("id")
+        if experiment.get("in_experiment") is True and type(experiment_id) is int and experiment_id > 0:
+            active.append((experiment_id, state))
+    if len(active) != 1:
+        raise ValueError("shutdown_mode needs one unambiguous active Flagsmith experiment allocation")
+    return active[0]
+
+
 def _number_problem(states: Mapping[str, Mapping[str, Any]], name: str, expected: int) -> str | None:
     state = states.get(name)
     if state is None:
@@ -35,18 +53,16 @@ def _number_problem(states: Mapping[str, Mapping[str, Any]], name: str, expected
     return None
 
 
-def _mode_problem(states: Mapping[str, Mapping[str, Any]]) -> str | None:
-    state = states.get("shutdown_mode")
-    if state is None:
-        return "shutdown_mode is missing"
+def mode_problem(state: Mapping[str, Any]) -> str | None:
     control = state.get("feature_state_value")
-    variants = sorted(
-        value["multivariate_feature_option"]["value"]
-        for value in state.get("multivariate_feature_state_values", [])
-    )
+    values = state.get("multivariate_feature_state_values", [])
+    variants = sorted(value["multivariate_feature_option"]["value"] for value in values)
     if not state.get("enabled") or control != CONTROL or variants != sorted(ARMS[1:]):
         return (f"shutdown_mode must be enabled with control {CONTROL!r} and variants {sorted(ARMS[1:])}, "
                 f"found control {control!r} and variants {variants}")
+    allocations = [value.get("percentage_allocation") for value in values]
+    if any(type(p) not in (int, float) or not 33.32 <= p <= 33.34 for p in allocations):
+        return f"shutdown_mode treatments must use equal thirds, found allocations {allocations}"
     return None
 
 
@@ -60,7 +76,7 @@ def check_environment_document(doc: Mapping[str, Any], frozen: FrozenProfile) ->
         )
     states = _states(doc)
     problems.extend(p for p in (
-        _mode_problem(states),
+        None if "shutdown_mode" in states else "shutdown_mode is missing",
         _number_problem(states, "shutdown_sleep_seconds", SLEEP_SECONDS),
         _number_problem(states, "shutdown_drain_seconds", DRAIN_SECONDS),
         None if "rehearsals_enabled" in states else "rehearsals_enabled is missing",

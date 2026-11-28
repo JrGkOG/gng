@@ -20,8 +20,10 @@ from pathlib import Path
 
 import httpx
 
-from experiments.compare_preflight import check_environment_document, check_gate, fetch_environment_document
-from experiments.compare_protocol import PROTOCOLS, FrozenProfile, allocate_seeds, frozen_profile, plan_runs
+from experiments.compare_preflight import (
+    active_experiment, check_environment_document, check_gate, fetch_environment_document, mode_problem,
+)
+from experiments.compare_protocol import ARMS, PROTOCOLS, FrozenProfile, allocate_seeds, frozen_profile, plan_runs
 from experiments.compare_report import write_comparison
 from experiments.compare_store import (
     Campaign, append_result, ledger_path, open_campaign, outbox_path, used_seeds, write_batch,
@@ -152,22 +154,26 @@ def _report(args: argparse.Namespace) -> int:
 
 
 def _preflight(args: argparse.Namespace, frozen: FrozenProfile):
-    """Return (key, adapter) or raise Refused. Only names and values are printed."""
+    """Return the key, adapter and active experiment ID, or refuse the launch. Only names and values are printed."""
     from deploy.secrets import load_flagsmith_environment_key
     from flagsmith_integration.adapter import PolicyAdapter
 
     key, _source = load_flagsmith_environment_key(ENV_FILE)
     if not key:
         raise Refused("FLAGSMITH_ENVIRONMENT_KEY is not set in the environment or .env")
-    problems = check_environment_document(fetch_environment_document(key), frozen)
+    document = fetch_environment_document(key)
+    problems = check_environment_document(document, frozen)
     if problems:
         raise Refused("; ".join(problems))
+    experiment_id, mode_state = active_experiment(document)
+    if problem := mode_problem(mode_state):
+        raise Refused(problem)
     adapter = PolicyAdapter.local(key)
     gate_problems = check_gate(adapter.rehearsals_enabled())
     if gate_problems:
         adapter.close()
         raise Refused("; ".join(gate_problems))
-    return key, adapter
+    return key, adapter, experiment_id
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -183,16 +189,16 @@ def _run(args: argparse.Namespace) -> int:
                       f"not {args.environment!r}")
     if args.runs < 1:
         raise Refused("--runs must be at least 1")
-    key, adapter = _preflight(args, frozen)
+    key, adapter, experiment_id = _preflight(args, frozen)
     try:
         with local_kind_config(args.context) as config_path:
             digest = load_sample_image(args.context, args.image)
             root = args.campaign
             open_campaign(root, Campaign(args.protocol, frozen.environment, frozen.profile.value,
-                                         args.image, digest))
+                                         args.image, digest, experiment_id=experiment_id))
             publisher = ConversionPublisher.from_env({"FLAGSMITH_ENVIRONMENT_KEY": key},
                                                      outbox_path=outbox_path(root))
-            policy = LabPolicy(adapter)
+            policy = LabPolicy(adapter, experiment_id=experiment_id, allowed_modes=ARMS)
             with config.new_client_from_config(config_file=str(config_path), context=args.context) as api:
                 prepare = kube_prepare(
                     core=client.CoreV1Api(api), apps=client.AppsV1Api(api), discovery=client.DiscoveryV1Api(api),

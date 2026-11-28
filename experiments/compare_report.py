@@ -52,10 +52,12 @@ def _receipts(root: Path) -> dict:
 
 def _with_delivery(row: dict, outbox: Outbox | None) -> dict:
     """PROTOCOL section 4: a conversion that is rejected, or still pending, excludes its run."""
-    if outbox is None or not (row["eligible"] and row["converted"]):
+    if not (row["eligible"] and row["converted"]):
         return row
-    entry = outbox.get(event_id_for(row["identity"], CONVERSION))
-    status = entry.status if entry is not None else None
+    entry = outbox.get(event_id_for(row["identity"], CONVERSION)) if outbox is not None else None
+    if entry is None:
+        return row | {"eligible": False, "reason": "delivery_missing"}
+    status = entry.status
     if status in (PENDING, REJECTED):
         return row | {"eligible": False, "reason": f"delivery_{status}"}
     return row
@@ -87,6 +89,7 @@ def build_comparison(root: Path) -> dict:
     return {
         "protocol": campaign.protocol,
         "environment": campaign.environment,
+        "experiment_id": campaign.experiment_id,
         "profile": campaign.profile,
         "image_digest": campaign.image_digest,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -95,8 +98,8 @@ def build_comparison(root: Path) -> dict:
         "errored": errored,
         "canceled": sum(1 for row in rows if row["status"] == "canceled"),
         "receipts": receipts,
-        "native": {"status": "checked manually in the Flagsmith dashboard"},
-        "labels": {"guardrail": "our own analysis (B ledger)", "results": "exploratory"},
+        "native": {"status": "unverified", "detail": "Verify native results in the Flagsmith dashboard."},
+        "labels": {"guardrail": "our own analysis (B ledger)", "results": "exploratory (local evidence only)"},
         "verdict": "inconclusive" if reasons else "ready_for_analysis",
         "reasons": reasons,
     }

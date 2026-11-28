@@ -18,6 +18,7 @@ class Campaign:
     profile: str
     image: str
     image_digest: str
+    experiment_id: int | None = None
 
 
 def ledger_path(root: Path) -> Path:
@@ -40,6 +41,8 @@ def _write_new(path: Path, payload: Mapping[str, object]) -> None:
 
 def read_campaign(root: Path) -> Campaign:
     data = json.loads((Path(root) / CAMPAIGN_FILE).read_text(encoding="utf-8"))
+    # Older campaign files remain readable, but cannot resume under a claimed experiment.
+    data.setdefault("experiment_id", None)
     return Campaign(**{field.name: data[field.name] for field in fields(Campaign)})
 
 

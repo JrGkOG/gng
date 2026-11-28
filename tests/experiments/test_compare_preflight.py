@@ -6,7 +6,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from experiments.compare_preflight import check_environment_document, check_gate, fetch_environment_document
+from experiments.compare_preflight import (
+    active_experiment, check_environment_document, check_gate, fetch_environment_document, mode_problem,
+)
 from experiments.compare_protocol import frozen_profile
 from runner.profiles import TrafficProfile
 
@@ -28,6 +30,35 @@ def test_lab_short_document_passes():
     assert check_environment_document(lab_short_doc(), SHORT) == ()
 
 
+def test_active_experiment_is_required():
+    doc = lab_short_doc()
+    assert active_experiment(doc)[0] == 9001
+    experiment = feature(doc, "shutdown_mode")["metadata"]["experiment"]
+    experiment["in_experiment"] = False
+    with pytest.raises(ValueError, match="active Flagsmith experiment"):
+        active_experiment(doc)
+    feature(doc, "shutdown_mode").pop("metadata")
+    with pytest.raises(ValueError, match="active Flagsmith experiment"):
+        active_experiment(doc)
+
+
+def test_active_allocation_can_live_on_experiment_rollout_segment():
+    doc = lab_short_doc()
+    default = feature(doc, "shutdown_mode")
+    rollout = copy.deepcopy(default)
+    default["metadata"]["experiment"]["in_experiment"] = False
+    default["multivariate_feature_state_values"] = []
+    doc["project"]["segments"] = [{"feature_states": [rollout]}]
+    assert active_experiment(doc) == (9001, rollout)
+    assert mode_problem(rollout) is None
+
+
+def test_treatment_allocation_must_be_equal_thirds():
+    doc = lab_short_doc()
+    feature(doc, "shutdown_mode")["multivariate_feature_state_values"][0]["percentage_allocation"] = 20
+    assert "equal thirds" in mode_problem(active_experiment(doc)[1])
+
+
 def test_wrong_environment_named_in_problem():
     doc = lab_short_doc()
     doc["name"] = "Development"
@@ -45,7 +76,7 @@ def test_mode_values_must_be_exactly_three_arms():
         if v["multivariate_feature_option"]["value"] != "drain_then_exit"
     ]
 
-    assert any("shutdown_mode" in p for p in check_environment_document(doc, SHORT))
+    assert "shutdown_mode" in mode_problem(active_experiment(doc)[1])
 
 
 def test_drain_must_be_25():

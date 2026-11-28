@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 
 import pytest
@@ -74,3 +75,12 @@ def test_append_after_truncated_line_keeps_results_readable(tmp_path):
     append_result(tmp_path, {"run_id": "run-c"})
 
     assert [row["run_id"] for row in read_results(tmp_path)] == ["run-a", "run-c"]
+
+
+def test_resume_requires_same_experiment(tmp_path):
+    original = replace(CAMPAIGN, experiment_id=42)
+    open_campaign(tmp_path, original)
+    assert open_campaign(tmp_path, original) == original
+
+    with pytest.raises(ValueError, match="experiment_id"):
+        open_campaign(tmp_path, replace(original, experiment_id=43))

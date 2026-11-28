@@ -17,12 +17,19 @@ def completed(run_id, mode, *, eligible=True, converted=True, reason="all_reques
             "assigned_mode": mode, "eligible": eligible, "converted": converted, "reason": reason, "error": None}
 
 
-def campaign(tmp_path, rows, timings=None):
+def campaign(tmp_path, rows, timings=None, *, receipt_statuses=None):
     open_campaign(tmp_path, CAMPAIGN)
     ledger = EvidenceLedger(ledger_path(tmp_path))
     plan, client = plan_runs(SHORT, (1001,))[0]
+    outbox = Outbox(outbox_path(tmp_path))
     for row in rows:
         append_result(tmp_path, row)
+        if row["eligible"] and row["converted"]:
+            status = (receipt_statuses or {}).get(row["run_id"], "delivered")
+            if status is not None:
+                entry = outbox.append_queued(row["identity"], "zero_dropped_requests", {}, 0)
+                if status != "pending":
+                    outbox.append_final(entry.event_id, status, None)
         if row["status"] == "completed":
             ledger.start_run(row["run_id"], plan, client)
             timing = (timings or {}).get(row["run_id"], RolloutTiming(100, 200, 5_100))
@@ -74,8 +81,7 @@ def test_all_arms_at_floor_is_ready(tmp_path):
 def test_pending_receipt_is_inconclusive(tmp_path):
     rows = floor_rows("prestop_sleep", 50, "c") + floor_rows("sleep_then_drain", 50, "s") + \
         floor_rows("drain_then_exit", 50, "d")
-    root = campaign(tmp_path, rows)
-    Outbox(outbox_path(root)).append_queued("sim-short_api-s-0", "zero_dropped_requests", {}, 0)
+    root = campaign(tmp_path, rows, receipt_statuses={"s-0": "pending"})
 
     report = build_comparison(root)
 
@@ -112,7 +118,7 @@ def test_labels_and_never_a_winner(tmp_path):
     report = build_comparison(campaign(tmp_path, [completed("run-a", "prestop_sleep")]))
 
     assert report["labels"]["guardrail"] == "our own analysis (B ledger)"
-    assert report["native"] == {"status": "checked manually in the Flagsmith dashboard"}
+    assert report["native"]["status"] == "unverified"
     assert "winner" not in json.dumps(report)
     assert "selected_mode" not in report
 
@@ -130,10 +136,7 @@ def three_full_arms():
 
 
 def test_rejected_receipt_excludes_only_that_run(tmp_path):
-    root = campaign(tmp_path, three_full_arms())
-    outbox = Outbox(outbox_path(root))
-    entry = outbox.append_queued("sim-short_api-s-0", "zero_dropped_requests", {}, 0)
-    outbox.append_final(entry.event_id, "rejected", "invalid_traits")
+    root = campaign(tmp_path, three_full_arms(), receipt_statuses={"s-0": "rejected"})
 
     report = build_comparison(root)
 
@@ -144,14 +147,29 @@ def test_rejected_receipt_excludes_only_that_run(tmp_path):
 
 
 def test_pending_receipt_excludes_run_and_blocks_until_retried(tmp_path):
-    root = campaign(tmp_path, three_full_arms())
-    Outbox(outbox_path(root)).append_queued("sim-short_api-s-0", "zero_dropped_requests", {}, 0)
+    root = campaign(tmp_path, three_full_arms(), receipt_statuses={"s-0": "pending"})
 
     report = build_comparison(root)
 
     assert report["arms"]["sleep_then_drain"]["valid"] == 50
     assert report["exclusions"] == {"delivery_pending": 1}
     assert report["verdict"] == "inconclusive"
+
+
+def test_missing_conversion_receipts_are_excluded(tmp_path):
+    cases = [
+        completed("missing", "prestop_sleep"),
+        completed("delivered", "prestop_sleep"),
+    ]
+    root = campaign(tmp_path, cases, receipt_statuses={"missing": None})
+    report = build_comparison(root)
+    assert report["exclusions"] == {"delivery_missing": 1}
+    assert report["arms"]["prestop_sleep"]["conversions"] == 1
+
+    outbox_path(root).unlink()
+    report = build_comparison(root)
+    assert report["exclusions"] == {"delivery_missing": 2}
+    assert report["arms"]["prestop_sleep"]["valid"] == 0
 
 
 def test_errored_runs_are_counted_but_do_not_block(tmp_path):

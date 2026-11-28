@@ -170,7 +170,9 @@ def test_report_subcommand_writes_comparison_json(root, capsys):
 
     assert run_command(args) == 0
 
-    assert json.loads((root / "comparison.json").read_text())["arms"]["sleep_then_drain"]["valid"] == 1
+    report = json.loads((root / "comparison.json").read_text())
+    assert report["arms"]["sleep_then_drain"]["valid"] == 0
+    assert report["exclusions"] == {"delivery_missing": 1}
     assert json.loads(capsys.readouterr().out)["protocol"] == "c06-v1-fallback"
 
 

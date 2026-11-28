@@ -22,6 +22,28 @@ class LabPolicyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await adapter.assign(identity)
 
+    async def test_compare_assignment_requires_enrollment_in_expected_experiment(self):
+        policy = Mock()
+        identity = lab_identity(TrafficProfile.SHORT_API, "b-1")
+        decision = SimpleNamespace(
+            source="local", mode="prestop_sleep", fallback_reason=None,
+            experiment_id=123, exposure="lookup_only",
+        )
+        policy.lookup.return_value = decision
+        adapter = LabPolicy(policy, experiment_id=123, allowed_modes=("prestop_sleep",))
+        self.assertEqual(await adapter.assign(identity), "prestop_sleep")
+        decision.exposure = "not_in_experiment"
+        with self.assertRaisesRegex(ValueError, "expected experiment"):
+            await adapter.assign(identity)
+        decision.exposure = "lookup_only"
+        decision.experiment_id = 456
+        with self.assertRaisesRegex(ValueError, "expected experiment"):
+            await adapter.assign(identity)
+        decision.experiment_id = 123
+        decision.mode = "none"
+        with self.assertRaisesRegex(ValueError, "outside the frozen protocol"):
+            await adapter.assign(identity)
+
     async def test_gate_is_read_on_each_checkpoint(self):
         policy = Mock()
         policy.rehearsals_enabled.side_effect = [
