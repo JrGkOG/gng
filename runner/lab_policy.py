@@ -16,6 +16,12 @@ class Decision(Protocol):
     @property
     def fallback_reason(self) -> str | None: ...
 
+    @property
+    def experiment_id(self) -> int | None: ...
+
+    @property
+    def exposure(self) -> str: ...
+
 
 class Gate(Protocol):
     @property
@@ -28,13 +34,23 @@ class Policy(Protocol):
 
 
 class LabPolicy:
-    def __init__(self, policy: Policy) -> None:
+    def __init__(
+        self, policy: Policy, *, experiment_id: int | None = None, allowed_modes: tuple[str, ...] = (),
+    ) -> None:
         self._policy = policy
+        self._experiment_id = experiment_id
+        self._allowed_modes = allowed_modes
 
     async def assign(self, identity: LabIdentity) -> str:
         decision = self._policy.lookup(identity.identifier, identity.traits)
         if decision.source != "local" or decision.fallback_reason is not None:
             raise ValueError("scored assignment requires a live local policy decision")
+        if self._experiment_id is not None and (
+            decision.experiment_id != self._experiment_id or decision.exposure != "lookup_only"
+        ):
+            raise ValueError("scored assignment requires enrollment in the expected experiment")
+        if self._allowed_modes and decision.mode not in self._allowed_modes:
+            raise ValueError("the assigned shutdown mode is outside the frozen protocol")
         return decision.mode
 
     async def enabled(self) -> bool:
