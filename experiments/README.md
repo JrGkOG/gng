@@ -41,6 +41,10 @@ Campaign directory:
 | `conversions.outbox.jsonl` | C05 durable delivery log |
 | `comparison.json` | `report` output: per-arm counts, exclusions, receipts, over-60 s guardrail (our own analysis) and `ready_for_analysis` or `inconclusive` with reasons |
 
+Per-arm assignment totals include recorded assignments from errored or canceled runs. Only completed,
+eligible runs enter the outcome totals. `unassigned` counts result rows without an observed assignment.
+A process crash before result rows are saved can still leave reserved seeds without recorded outcomes.
+
 The report labels native evidence unverified and evaluates readiness from local evidence only.
 It does not select a winner. The Flagsmith Experiment and Metric
 (`zero_dropped_requests`, Occurrence, higher) cannot be read with a server key, so they are checked by hand
