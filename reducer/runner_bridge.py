@@ -19,6 +19,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import io
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -26,73 +27,29 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-_KIND_TRAFFIC_DRIVER = r'''
-import asyncio, json, sys, time, aiohttp
 
-URL = sys.argv[1]
-SPEC = json.loads(sys.argv[2])
-REQUESTS = SPEC["requests"]
-CS = SPEC["client_settings"]
-CONCURRENCY = int(CS["concurrency"])
-MAX_CONNS = int(CS["max_connections"])
-MAX_KA = int(CS["max_keepalive_connections"])
-TIMEOUT_S = float(CS["timeout_ms"]) / 1000.0
+def _resolve_kube_target(
+    kubeconfig: str | Path | None,
+    context: str | None,
+) -> tuple[Path, str]:
+    """Resolve an explicit kubeconfig path and context for `service_via_relay`."""
+    from kubernetes import config as k8s_config
 
-async def main():
-    sem = asyncio.Semaphore(CONCURRENCY)
-    connector = (
-        aiohttp.TCPConnector(force_close=False, limit=MAX_CONNS, keepalive_timeout=60)
-        if MAX_KA > 0
-        else aiohttp.TCPConnector(force_close=True, limit=MAX_CONNS)
-    )
-    async with aiohttp.ClientSession(connector=connector) as session:
-        print(json.dumps({"event": "client_start"}), flush=True)
-        t0 = time.monotonic()
+    if kubeconfig is not None:
+        config_path = Path(kubeconfig).expanduser()
+    else:
+        env_paths = [p for p in os.environ.get("KUBECONFIG", "").split(os.pathsep) if p]
+        raw_path = env_paths[0] if env_paths else k8s_config.kube_config.KUBE_CONFIG_DEFAULT_LOCATION
+        config_path = Path(raw_path).expanduser()
 
-        async def send_one(r):
-            await asyncio.sleep(max(0.0, t0 + r["offered_offset_ms"] / 1000.0 - time.monotonic()))
-            async with sem:
-                sent = round((time.monotonic() - t0) * 1000)
-                status = None
-                err = None
-                try:
-                    # POST avoids aiohttp's silent retry on idempotent GET after a dropped socket.
-                    async with session.post(
-                        URL + "/work",
-                        params={"duration_ms": r["duration_ms"]},
-                        headers={"X-Request-ID": r["request_id"]},
-                        timeout=aiohttp.ClientTimeout(total=TIMEOUT_S),
-                    ) as resp:
-                        await resp.read()
-                        status = resp.status
-                except asyncio.TimeoutError:
-                    err = "timeout"
-                except aiohttp.ClientConnectorError as exc:
-                    msg = str(exc).lower()
-                    err = "connection_refused" if "refused" in msg else "transport_error"
-                except aiohttp.ServerDisconnectedError:
-                    err = "connection_reset"
-                except Exception:
-                    err = "transport_error"
-                done = round((time.monotonic() - t0) * 1000)
-                print(
-                    json.dumps(
-                        {
-                            "request_id": r["request_id"],
-                            "status": status,
-                            "error_kind": err,
-                            "sent_offset_ms": sent,
-                            "finished_offset_ms": done,
-                        }
-                    ),
-                    flush=True,
-                )
-
-        await asyncio.gather(*(send_one(r) for r in REQUESTS))
-    print(json.dumps({"event": "client_done"}), flush=True)
-
-asyncio.run(main())
-'''
+    if context is not None and context.strip():
+        resolved_context = context.strip()
+    else:
+        _, active = k8s_config.list_kube_config_contexts(config_file=str(config_path))
+        if not active or not active.get("name"):
+            raise ValueError(f"no active kubeconfig context found in {config_path}")
+        resolved_context = str(active["name"])
+    return config_path, resolved_context
 
 
 def load_image_digest(digest_file: str | Path = "artifacts/image-digest.json") -> str:
@@ -384,7 +341,10 @@ def kind_replay_callable(
     """Live local `kind` replay callable using A's DeploymentAdapter and B's runner.replay (A14/A15/B12).
 
     Each phase (`baseline` then `rollout`) runs in its own fresh `reduce-*` namespace with
-    UID-guarded teardown and sends traffic from an in-cluster pod through the real ClusterIP Service.
+    UID-guarded teardown and sends HTTP/1.1 workload through `runner.kind_service.service_via_relay`
+    so traffic dispatch (`runner.traffic.send_workload`) and rollout observation
+    (`runner.kube_rollout.observe_rollout`) share the exact same monotonic `started_at` clock
+    while every TCP connection still traverses the in-cluster ClusterIP Service.
     """
 
     async def _run_phase(recipe: Any, with_rollout: bool, namespace: str) -> Any:
@@ -392,167 +352,126 @@ def kind_replay_callable(
 
         from deploy.adapter import DeploymentRequest, KubernetesDeploymentAdapter
         from runner.endpoints import EndpointObserver
-        from runner.evidence import RequestObservation, RequestOutcome
+        from runner.kind_service import service_via_relay
         from runner.kube_rollout import observe_rollout
-        from runner.rehearsal import RehearsalEvidence, RolloutEvidence
-        from runner.sample_service import PodLogCapture
-        from runner.traffic import TimedObservation
+        from runner.rehearsal import RehearsalEvidence, RolloutEvidence, rehearse
+        from runner.sample_service import PodLogCapture, build_work_request
+        from runner.traffic import open_client
 
-        k8s_config.load_kube_config(config_file=kubeconfig, context=context)
-        core = k8s_client.CoreV1Api()
-        apps = k8s_client.AppsV1Api()
-        discovery = k8s_client.DiscoveryV1Api()
+        config_path, resolved_context = _resolve_kube_target(kubeconfig, context)
 
         phase_suffix = "r" if with_rollout else "b"
         phase_ns = f"{namespace[:59].rstrip('-')}-{phase_suffix}"
         tail = re.sub(r"[^a-z0-9-]+", "-", namespace[-12:].lower()).strip("-") or "run"
         run_id = f"rep-{phase_suffix}-{tail}"[:40].strip("-")
-        deployer = KubernetesDeploymentAdapter(core_v1=core, apps_v1=apps, env_file=None)
 
-        spec_payload = json.dumps(
-            {
-                "requests": [
-                    {
-                        "request_id": r.request_id,
-                        "offered_offset_ms": r.offered_offset_ms,
-                        "duration_ms": r.duration_ms,
-                    }
-                    for r in recipe.plan.requests
-                ],
-                "client_settings": {
-                    "concurrency": recipe.client.concurrency,
-                    "max_connections": recipe.client.max_connections,
-                    "max_keepalive_connections": recipe.client.max_keepalive_connections,
-                    "timeout_ms": recipe.client.timeout_ms,
-                },
-            }
+        max_req_end_s = max(
+            (r.offered_offset_ms + r.duration_ms for r in recipe.plan.requests), default=1000
+        ) / 1000.0
+        deadline_seconds = max(
+            90.0,
+            max_req_end_s
+            + recipe.client.timeout_ms / 1000.0
+            + float(recipe.termination_grace_seconds)
+            + 20.0,
         )
 
-        async with _reducer_namespace(core, phase_ns, cleanup_timeout_seconds=90):
-            target = await asyncio.to_thread(
-                deployer.deploy,
-                DeploymentRequest(
-                    run_id=run_id,
-                    namespace=phase_ns,
-                    identity=f"replay-{recipe.plan.profile.value}-{run_id}",
-                    traits={"workload_profile": recipe.plan.profile.value, "traffic": "simulated"},
-                    pinned_image=image_name,
-                    image_digest=recipe.image_digest,
-                    run_context="replay",
-                    inject_flagsmith_secret=False,
-                    force_mode=recipe.shutdown_mode,
-                    force_prestop_sleep_seconds=float(recipe.prestop_sleep_seconds),
-                    force_drain_timeout_seconds=float(recipe.drain_timeout_seconds),
-                ),
-                ready_timeout_seconds=120,
-            )
-            old_uids = frozenset(target.pod_uids)
-            selector = f"dr-doom.io/run-id={run_id}"
-            client_name = f"driver-{run_id}"[:63].rstrip("-")
+        with k8s_config.new_client_from_config(
+            config_file=str(config_path), context=resolved_context
+        ) as api:
+            core = k8s_client.CoreV1Api(api)
+            apps = k8s_client.AppsV1Api(api)
+            discovery = k8s_client.DiscoveryV1Api(api)
+            deployer = KubernetesDeploymentAdapter(core_v1=core, apps_v1=apps, env_file=None)
 
-            await asyncio.to_thread(
-                core.create_namespaced_pod,
-                phase_ns,
-                k8s_client.V1Pod(
-                    metadata=k8s_client.V1ObjectMeta(
-                        name=client_name, labels={"app.kubernetes.io/part-of": "dr-doom"}
-                    ),
-                    spec=k8s_client.V1PodSpec(
-                        restart_policy="Never",
-                        containers=[
-                            k8s_client.V1Container(
-                                name="driver",
-                                image=image_name,
-                                image_pull_policy="Never",
-                                command=[
-                                    "python",
-                                    "-c",
-                                    _KIND_TRAFFIC_DRIVER,
-                                    target.service_target,
-                                    spec_payload,
-                                ],
-                            )
-                        ],
-                    ),
-                ),
-            )
-
-            # Wait until in-cluster traffic driver starts sending.
-            start_deadline = time.monotonic() + 60.0
-            while time.monotonic() < start_deadline:
-                try:
-                    log_text = await asyncio.to_thread(core.read_namespaced_pod_log, client_name, phase_ns)
-                    if '"client_start"' in log_text:
-                        break
-                except k8s_client.ApiException:
-                    pass
-                await asyncio.sleep(0.2)
-            started_at = time.monotonic()
-
-            rollout_ev: RolloutEvidence | None = None
-            capture = PodLogCapture(core, phase_ns, started_at)
-            if with_rollout:
-                await asyncio.sleep(max(0.0, recipe.plan.rollout_offset_ms / 1000.0))
-                rollout_ev = await observe_rollout(
-                    apps,
-                    core,
-                    namespace=phase_ns,
-                    deployment=target.deployment_name,
-                    pod_selector=selector,
-                    started_at=started_at,
-                    observation_timeout_seconds=float(recipe.termination_grace_seconds + 30),
-                    capture_logs=capture.capture,
-                    endpoints=EndpointObserver(discovery, phase_ns, target.service_name),
-                )
-
-            # Wait for client pod to finish all scheduled requests.
-            max_req_end_s = max(
-                (r.offered_offset_ms + r.duration_ms for r in recipe.plan.requests), default=1000
-            ) / 1000.0
-            done_deadline = time.monotonic() + max(60.0, max_req_end_s + recipe.client.timeout_ms / 1000.0 + 15.0)
-            client_rows: list[dict[str, Any]] = []
-            while time.monotonic() < done_deadline:
-                log_text = await asyncio.to_thread(core.read_namespaced_pod_log, client_name, phase_ns)
-                if '"client_done"' in log_text:
-                    for line in log_text.splitlines():
-                        if not line.startswith("{"):
-                            continue
-                        row = json.loads(line)
-                        if "request_id" in row:
-                            client_rows.append(row)
-                    break
-                await asyncio.sleep(0.4)
-
-            if with_rollout and rollout_ev is not None:
-                pods = await asyncio.to_thread(core.list_namespaced_pod, phase_ns, label_selector=selector)
-                await capture.capture(p.metadata.name for p in pods.items)
-                service_ev = capture.evidence(run_id, old_uids)
-                merged_events = tuple(
-                    sorted(rollout_ev.events + service_ev.shutdown_events, key=lambda e: e.offset_ms)
-                )
-                rollout_ev = RolloutEvidence(events=merged_events, timing=rollout_ev.timing)
-
-            timed_obs: list[TimedObservation] = []
-            for row in client_rows:
-                status = row.get("status")
-                err = row.get("error_kind")
-                ok = isinstance(status, int) and 200 <= status < 300 and not err
-                obs = RequestObservation(
-                    request_id=row["request_id"],
-                    outcome=RequestOutcome.COMPLETED if ok else RequestOutcome.FAILED,
-                    http_status=status,
-                    error_kind=None if ok else (err or ("server_error" if (status or 0) >= 500 else "http_error")),
-                    sent_offset_ms=row.get("sent_offset_ms"),
-                    finished_offset_ms=row.get("finished_offset_ms"),
-                )
-                timed_obs.append(
-                    TimedObservation(
-                        result=obs,
-                        sent_offset_ms=int(row.get("sent_offset_ms") or 0),
-                        finished_offset_ms=int(row.get("finished_offset_ms") or 0),
+            async with _reducer_namespace(core, phase_ns, cleanup_timeout_seconds=90):
+                deploy_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        deployer.deploy,
+                        DeploymentRequest(
+                            run_id=run_id,
+                            namespace=phase_ns,
+                            identity=f"replay-{recipe.plan.profile.value}-{run_id}",
+                            traits={
+                                "workload_profile": recipe.plan.profile.value,
+                                "traffic": "simulated",
+                            },
+                            pinned_image=image_name,
+                            image_digest=recipe.image_digest,
+                            run_context="replay",
+                            inject_flagsmith_secret=False,
+                            force_mode=recipe.shutdown_mode,
+                            force_prestop_sleep_seconds=float(recipe.prestop_sleep_seconds),
+                            force_drain_timeout_seconds=float(recipe.drain_timeout_seconds),
+                        ),
+                        ready_timeout_seconds=120,
                     )
                 )
+                try:
+                    target = await asyncio.shield(deploy_task)
+                except asyncio.CancelledError:
+                    await deploy_task
+                    raise
 
-            return RehearsalEvidence(requests=tuple(timed_obs), rollout=rollout_ev)
+                old_uids = frozenset(target.pod_uids)
+                selector = f"dr-doom.io/run-id={run_id}"
+                capture: PodLogCapture | None = None
+
+                async def _rollout(started_at: float) -> RolloutEvidence:
+                    nonlocal capture
+                    capture = PodLogCapture(core, phase_ns, started_at)
+                    return await observe_rollout(
+                        apps,
+                        core,
+                        namespace=phase_ns,
+                        deployment=target.deployment_name,
+                        pod_selector=selector,
+                        started_at=started_at,
+                        observation_timeout_seconds=float(recipe.termination_grace_seconds + 30),
+                        capture_logs=capture.capture,
+                        endpoints=EndpointObserver(discovery, phase_ns, target.service_name),
+                    )
+
+                async with service_via_relay(
+                    core,
+                    kubeconfig=config_path,
+                    context=resolved_context,
+                    namespace=phase_ns,
+                    image=image_name,
+                    service_url=target.service_target,
+                    service_port=target.service_port,
+                ) as url, open_client(recipe.client) as http:
+                    evidence = await rehearse(
+                        recipe.plan,
+                        recipe.client,
+                        http,
+                        build_request=lambda session, row: build_work_request(session, url, row),
+                        rollout=_rollout if with_rollout else None,
+                        deadline_seconds=deadline_seconds,
+                    )
+
+                if with_rollout and evidence.rollout is not None and capture is not None:
+                    pods = await asyncio.to_thread(
+                        core.list_namespaced_pod,
+                        phase_ns,
+                        label_selector=selector,
+                        _request_timeout=5,
+                    )
+                    await capture.capture(p.metadata.name for p in pods.items)
+                    service_ev = capture.evidence(run_id, old_uids)
+                    merged_events = tuple(
+                        sorted(
+                            evidence.rollout.events + service_ev.shutdown_events,
+                            key=lambda e: e.offset_ms,
+                        )
+                    )
+                    evidence = RehearsalEvidence(
+                        requests=evidence.requests,
+                        rollout=RolloutEvidence(
+                            events=merged_events, timing=evidence.rollout.timing
+                        ),
+                    )
+
+                return evidence
 
     return make_runner_replay_callable(_run_phase)
