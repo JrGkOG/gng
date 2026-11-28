@@ -29,7 +29,7 @@ def _guardrail_ms(ledger: EvidenceLedger | None, run_id: str) -> int | None:
 
 
 def _arm_summary(rows: list[dict], ledger: EvidenceLedger | None) -> dict:
-    valid = [row for row in rows if row["eligible"]]
+    valid = [row for row in rows if row["status"] == "completed" and row["eligible"]]
     over = sum(
         1 for row in valid
         if (duration := _guardrail_ms(ledger, row["run_id"])) is not None and duration > GUARDRAIL_LIMIT_MS
@@ -80,9 +80,9 @@ def build_comparison(root: Path) -> dict:
     rows = read_results(root)
     ledger = EvidenceLedger(ledger_path(root)) if ledger_path(root).exists() else None
     outbox = Outbox(outbox_path(root)) if outbox_path(root).exists() else None
-    completed = [_with_delivery(row, outbox) for row in rows if row["status"] == "completed"]
-    arms = {mode: _arm_summary([r for r in completed if r["assigned_mode"] == mode], ledger) for mode in ARMS}
-    exclusions = Counter(row["reason"] for row in completed if not row["eligible"])
+    outcomes = [_with_delivery(row, outbox) if row["status"] == "completed" else row for row in rows]
+    arms = {mode: _arm_summary([r for r in outcomes if r["assigned_mode"] == mode], ledger) for mode in ARMS}
+    exclusions = Counter(row["reason"] for row in outcomes if row["status"] == "completed" and not row["eligible"])
     errored = sum(1 for row in rows if row["status"] == "errored")
     receipts = _receipts(root)
     reasons = _reasons(arms, exclusions)
@@ -95,6 +95,7 @@ def build_comparison(root: Path) -> dict:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "arms": arms,
         "exclusions": dict(sorted(exclusions.items())),
+        "unassigned": sum(1 for row in outcomes if row["assigned_mode"] is None),
         "errored": errored,
         "canceled": sum(1 for row in rows if row["status"] == "canceled"),
         "receipts": receipts,
