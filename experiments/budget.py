@@ -24,6 +24,7 @@ PROFILE = TrafficProfile.LONG_REQUESTS
 ENVIRONMENT = "lab-long"
 REQUEST_COUNT = 20
 INTERVAL_MS = 1_000
+ROLLOUT_WINDOW_MS = (1_750, 2_250)
 CLIENT = ClientSettings(20, 20, 0, 45_000)
 # Fresh identities: c06 uses 1001-1300 and 2001-2300, pilots 43-46.
 SEEDS = range(3001, 3301)
@@ -98,9 +99,39 @@ def check_budget_environment(doc: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(problems)
 
 
-def workload_exercises_budgets(plan: WorkloadPlan) -> bool:
-    """At least one request must outlive the short budget but fit the long one, or both arms look alike."""
-    return any(TREATMENT_SECONDS * 1000 < r.duration_ms <= CONTROL_SECONDS * 1000 for r in plan.requests)
+def remaining_at_drain_start(plan: WorkloadPlan, drain_start_ms: int | None = None) -> tuple[int, ...]:
+    """Milliseconds left for each request already in flight when draining starts.
+
+    Draining can't start before the rollout patch, so the planned rollout offset is the default (an
+    earliest bound). The live kind acceptance run must confirm it against the logged SIGTERM time.
+    """
+    start = plan.rollout_offset_ms if drain_start_ms is None else drain_start_ms
+    return tuple(
+        r.offered_offset_ms + r.duration_ms - start
+        for r in plan.requests
+        if r.offered_offset_ms <= start < r.offered_offset_ms + r.duration_ms
+    )
+
+
+def workload_exercises_budgets(plan: WorkloadPlan, drain_start_ms: int | None = None) -> bool:
+    """A request in flight at drain start must need more than 10 s and at most 25 s to finish,
+    so the 10 s budget can cut it while the 25 s budget lets it complete."""
+    return any(
+        TREATMENT_SECONDS * 1000 < left <= CONTROL_SECONDS * 1000
+        for left in remaining_at_drain_start(plan, drain_start_ms)
+    )
+
+
+def plan(seed: int) -> WorkloadPlan:
+    from runner.workload import plan_workload
+    return plan_workload(PROFILE, seed=seed, request_count=REQUEST_COUNT, request_interval_ms=INTERVAL_MS,
+                         rollout_window_ms=ROLLOUT_WINDOW_MS)
+
+
+def scored_seeds() -> tuple[int, ...]:
+    """Seeds whose plan exercises the budgets, in order. Chosen from the plan alone, before any run,
+    so the selection can never depend on results."""
+    return tuple(seed for seed in SEEDS if workload_exercises_budgets(plan(seed)))
 
 
 def applied_budgets(log_rows: Iterable[Mapping[str, Any]], old_pod_uids: frozenset[str]) -> dict[str, set]:
@@ -142,6 +173,23 @@ class BudgetRun:
     handoff_ms: int | None
 
 
+def wilson(successes: int, n: int, z: float = Z_95) -> tuple[float, float]:
+    """Wilson score interval; stays inside [0, 1] and is not empty at 0 or n successes."""
+    p = successes / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def newcombe_difference(s1: int, n1: int, s2: int, n2: int) -> tuple[float, tuple[float, float]]:
+    """p1 - p2 with Newcombe's hybrid score interval (method 10), built from two Wilson intervals."""
+    p1, p2 = s1 / n1, s2 / n2
+    l1, u1 = wilson(s1, n1)
+    l2, u2 = wilson(s2, n2)
+    d = p1 - p2
+    return d, (d - sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2), d + sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2))
+
+
 def _arm(runs: list[BudgetRun]) -> dict:
     valid = [r for r in runs if r.exclusion is None]
     times = [r.handoff_ms for r in valid if r.handoff_ms is not None]
@@ -169,10 +217,8 @@ def analyse(runs: Iterable[BudgetRun], rules: BudgetRules | None) -> dict:
     control, treatment = arms[CONTROL_SECONDS], arms[TREATMENT_SECONDS]
     difference = interval = None
     if control["valid"] and treatment["valid"]:
-        p_c, p_t = control["reliability"], treatment["reliability"]
-        difference = p_t - p_c
-        se = sqrt(p_c * (1 - p_c) / control["valid"] + p_t * (1 - p_t) / treatment["valid"])
-        interval = (difference - Z_95 * se, difference + Z_95 * se)
+        difference, interval = newcombe_difference(
+            treatment["reliable"], treatment["valid"], control["reliable"], control["valid"])
 
     if rules is None:
         verdict, reason = "inconclusive", "rules_not_recorded"
