@@ -43,6 +43,9 @@ make -C simple_web_testing test
 make -C simple_web_testing build
 ```
 
-## Security Invariant
+> Note: `simple_web_testing/test_dev_server.py` lives inside `simple_web_testing/` (outside `tests/`) to keep this dev-only sandbox isolated, so root `make test` does not run it. Use `make -C simple_web_testing test` to run both Vitest and `test_dev_server.py`.
 
-No Flagsmith keys ever enter browser code, git, or logs. Manual switch state and sandbox runs live only under git-ignored `artifacts/dev_sandbox/`.
+## Evidence & Security Invariants
+
+- All local sandbox runs exported by `dev_server.py` are strictly marked `"synthetic": true` (and carry `dev_sandbox_manual_switch` in `exclusions`) because they run against an in-process time-scaled `sample_service` rather than a measured `kind` Deployment rollout.
+- No Flagsmith keys ever enter browser code, git, or logs. Manual switch state and sandbox runs live only under git-ignored `artifacts/dev_sandbox/`.
