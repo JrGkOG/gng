@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import {
-  MODE_GUIDE,
   aggregateRunsTelemetry,
   formatPct,
+  type ManualFlagState,
   type RunSummary,
   type ShutdownModeName,
 } from "../api";
@@ -14,8 +14,12 @@ export interface CombinedRunItem extends RunSummary {
 interface RunsListPanelProps {
   runs: CombinedRunItem[];
   selectedRunId: string | null;
+  flags: ManualFlagState;
+  quickBusy: "single" | "compare" | null;
   onInspectRun: (runId: string) => void;
   onOpenSwitches: () => void;
+  onTriggerSingle: () => void;
+  onTriggerCompare: () => void;
 }
 
 type StrategyFilter = "all" | ShutdownModeName;
@@ -26,15 +30,51 @@ const STRATEGY_FILTERS: StrategyFilter[] = [
   "all",
   "none",
   "prestop_sleep",
-  "drain_then_exit",
   "sleep_then_drain",
+  "drain_then_exit",
 ];
+
+function ShutdownCurve({
+  completed,
+  failed,
+  total,
+}: {
+  completed: number;
+  failed: number;
+  total: number;
+}) {
+  const ratio = total > 0 ? completed / total : 1;
+  const hasDrops = failed > 0;
+  const dipY = Math.min(24, Math.max(8, Math.round(6 + (1 - ratio) * 20)));
+  const stroke = hasDrops ? "#fb7185" : "#4edea3";
+  const path = hasDrops
+    ? `M2,7 C28,7 48,10 66,${dipY} C82,${dipY} 96,13 122,12`
+    : "M2,8 C32,8 56,12 78,18 C96,22 108,22 122,22";
+
+  return (
+    <div className="ot-curve-wrap" aria-hidden="true">
+      <span className="ot-col-metric-label" style={{ fontSize: "9.5px" }}>
+        {hasDrops ? "shutdown drop curve" : "clean drain curve"}
+      </span>
+      <svg width="124" height="28" viewBox="0 0 124 28" fill="none">
+        <line x1="2" y1="25" x2="122" y2="25" stroke="#1d212a" strokeWidth="1" />
+        <line x1="66" y1="4" x2="66" y2="25" stroke="#262a34" strokeWidth="1" strokeDasharray="2 2" />
+        <path d={path} stroke={stroke} strokeWidth="1.75" strokeLinecap="round" />
+        <circle cx="66" cy={hasDrops ? dipY : 15} r="2.5" fill={stroke} />
+      </svg>
+    </div>
+  );
+}
 
 export default function RunsListPanel({
   runs,
   selectedRunId,
+  flags,
+  quickBusy,
   onInspectRun,
   onOpenSwitches,
+  onTriggerSingle,
+  onTriggerCompare,
 }: RunsListPanelProps) {
   const [strategyFilter, setStrategyFilter] = useState<StrategyFilter>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
@@ -43,12 +83,19 @@ export default function RunsListPanel({
   const [copiedCli, setCopiedCli] = useState(false);
 
   const agg = useMemo(() => aggregateRunsTelemetry(runs), [runs]);
-
   const sandboxCount = useMemo(
     () => runs.filter((r) => r.origin === "dev_sandbox").length,
     [runs],
   );
   const sharedCount = runs.length - sandboxCount;
+
+  const strategyCounts = useMemo(() => {
+    const map: Record<string, number> = { all: runs.length };
+    for (const r of runs) {
+      map[r.assigned_mode] = (map[r.assigned_mode] ?? 0) + 1;
+    }
+    return map;
+  }, [runs]);
 
   const filteredRuns = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -90,153 +137,109 @@ export default function RunsListPanel({
   };
 
   return (
-    <div className="ot-panel-stack">
-      {/* Header + 4 Obsidian Telemetry KPI Blocks */}
-      <section className="ot-card ot-card-surface1" aria-labelledby="runs-list-heading">
-        <div className="ot-card-head" style={{ borderBlockEnd: 0, paddingBlockEnd: 0 }}>
-          <div>
-            <p className="ot-section-eyebrow">ROLLOUT REHEARSAL TELEMETRY · LIVE &amp; RECORDED</p>
-            <h2 id="runs-list-heading" className="ot-page-title">
-              Rollout Runs List
-            </h2>
-            <p className="ot-card-sub">
-              Combines live runs triggered from Feature Switches (:8001) and recorded runs from the
-              shared FastAPI backend (:8000)
-            </p>
-          </div>
-          <button type="button" className="ot-btn ot-btn-primary" onClick={onOpenSwitches}>
-            + Trigger New Rollout
+    <div className="ot-view">
+      {/* Page Header Row (Stitch Screen 1) */}
+      <div className="ot-page-header">
+        <div className="ot-page-header-left">
+          <nav className="ot-breadcrumbs" aria-label="Breadcrumbs">
+            <ol>
+              <li>
+                <a
+                  href="#runs"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setStrategyFilter("all");
+                    setSourceFilter("all");
+                  }}
+                >
+                  Dr Doom
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#switches"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenSwitches();
+                  }}
+                >
+                  {flags.shutdown_mode}
+                </a>
+              </li>
+              <li>
+                <a href="#runs-list" aria-current="page" onClick={(e) => e.preventDefault()}>
+                  Rollout Rehearsals
+                </a>
+              </li>
+            </ol>
+          </nav>
+          <h1 className="ot-page-title">Rollout Rehearsals</h1>
+          <p className="ot-page-sub">
+            Local sandbox executions (<code className="ot-code-inline">:8001</code>) and recorded
+            runs from the shared FastAPI backend (<code className="ot-code-inline">:8000</code>).
+          </p>
+        </div>
+
+        <div className="ot-page-actions">
+          <label className="visually-hidden" htmlFor="runs-search-input">
+            Filter runs
+          </label>
+          <input
+            id="runs-search-input"
+            type="search"
+            className="ot-input"
+            placeholder="Filter run ID, mode..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ inlineSize: "190px" }}
+          />
+          <button
+            type="button"
+            className="ot-btn"
+            onClick={onOpenSwitches}
+          >
+            Feature Switches
+          </button>
+          <button
+            type="button"
+            className="ot-btn"
+            disabled={quickBusy !== null}
+            onClick={onTriggerCompare}
+          >
+            {quickBusy === "compare" ? "Comparing..." : "Compare All 4"}
+          </button>
+          <button
+            type="button"
+            className="ot-btn ot-btn-primary"
+            disabled={quickBusy !== null}
+            onClick={onTriggerSingle}
+          >
+            {quickBusy === "single" ? "Running..." : "Trigger Rehearsal"}
           </button>
         </div>
+      </div>
 
-        <div className="ot-kpi-grid-4" aria-label="Aggregate runs telemetry">
-          <article className="ot-kpi-card tone-cyan">
-            <div className="ot-kpi-head">
-              <span className="ot-label-sm">TOTAL RUNS LOADED</span>
-              <span className="ot-badge ot-badge-cyan">LEDGER</span>
-            </div>
-            <div className="ot-kpi-value-row">
-              <span className="ot-kpi-value">{agg.totalRuns}</span>
-              <span className="ot-kpi-delta">{agg.scorableRuns} with traffic</span>
-            </div>
-            <div className="ot-kpi-sub">
-              <span>{sandboxCount} sandbox</span>
-              <span>{sharedCount} shared :8000</span>
-            </div>
-            <div className="ot-meter-track">
-              <div
-                className="ot-meter-fill tone-cyan"
-                style={{ inlineSize: agg.totalRuns > 0 ? "100%" : "0%" }}
-              />
-            </div>
-          </article>
-
-          <article className={`ot-kpi-card ${agg.zeroDropRate === 1 ? "tone-ok" : ""}`}>
-            <div className="ot-kpi-head">
-              <span className="ot-label-sm">ZERO-DROP PASS RATE</span>
-              <span className="ot-badge ot-badge-ok">100% CLEAN</span>
-            </div>
-            <div className="ot-kpi-value-row">
-              <span className="ot-kpi-value">
-                {agg.zeroDropRate !== null ? formatPct(agg.zeroDropRate) : "N/A"}
-              </span>
-              <span className="ot-kpi-delta">
-                {agg.zeroDropRuns}/{agg.scorableRuns} runs
-              </span>
-            </div>
-            <div className="ot-kpi-sub">
-              <span>{agg.zeroDropRuns} zero-drop</span>
-              <span>{agg.runsWithDrops} with drops</span>
-            </div>
-            <div className="ot-meter-track">
-              <div className="ot-meter-fill" style={{ inlineSize: `${zeroDropPct}%` }} />
-            </div>
-          </article>
-
-          <article className="ot-kpi-card">
-            <div className="ot-kpi-head">
-              <span className="ot-label-sm">REQUEST SURVIVAL</span>
-              <span className="ot-badge">HTTP 200</span>
-            </div>
-            <div className="ot-kpi-value-row">
-              <span className="ot-kpi-value">
-                {agg.requestSurvivalRate !== null ? formatPct(agg.requestSurvivalRate) : "N/A"}
-              </span>
-              <span className="ot-kpi-delta">{agg.totalRequests} offered</span>
-            </div>
-            <div className="ot-kpi-sub">
-              <span>{agg.totalCompleted} saved</span>
-              <span>{agg.totalUnobserved} unobserved</span>
-            </div>
-            <div className="ot-meter-track">
-              <div className="ot-meter-fill" style={{ inlineSize: `${survivalPct}%` }} />
-            </div>
-          </article>
-
-          <article className={`ot-kpi-card ${agg.worstDropRun ? "tone-fail" : "tone-ok"}`}>
-            <div className="ot-kpi-head">
-              <span className="ot-label-sm">WORST SINGLE-RUN DROP</span>
-              <span className={`ot-badge ${agg.worstDropRun ? "ot-badge-fail" : "ot-badge-ok"}`}>
-                {agg.worstDropRun ? "DROPPED" : "ZERO DROPS"}
-              </span>
-            </div>
-            <div className="ot-kpi-value-row">
-              <span className="ot-kpi-value">
-                {agg.worstDropRun ? `${agg.worstDropRun.requests_failed}` : "0"}
-              </span>
-              <span className="ot-kpi-delta">
-                {agg.worstDropRun
-                  ? `of ${agg.worstDropRun.requests_total} reqs`
-                  : "across loaded runs"}
-              </span>
-            </div>
-            <div className="ot-kpi-sub">
-              <span>{agg.worstDropRun ? agg.worstDropRun.assigned_mode : "All loaded runs clean"}</span>
-              <span>{agg.totalFailed} total failed</span>
-            </div>
-            <div className="ot-meter-track">
-              <div
-                className={`ot-meter-fill ${agg.worstDropRun ? "tone-fail" : ""}`}
-                style={{
-                  inlineSize: agg.worstDropRun
-                    ? `${Math.min(
-                        100,
-                        Math.round(
-                          (agg.worstDropRun.requests_failed /
-                            Math.max(1, agg.worstDropRun.requests_total)) *
-                            100,
-                        ),
-                      )}%`
-                    : "0%",
-                }}
-              />
-            </div>
-          </article>
-        </div>
-      </section>
-
-      {/* Filter & Search Toolbar */}
-      <div className="ot-toolbar" role="region" aria-label="Filter rollout runs">
-        <div className="ot-filter-group" role="group" aria-label="Filter by shutdown strategy">
-          <span className="ot-label-sm" style={{ marginInlineEnd: "0.25rem" }}>
-            STRATEGY:
-          </span>
+      {/* Strategy Segmented Tabs + Source & Sort Controls */}
+      <div className="ot-filter-bar" role="region" aria-label="Filter rollout rehearsals">
+        <div className="ot-segmented" role="group" aria-label="Strategy filter">
           {STRATEGY_FILTERS.map((strat) => (
             <button
               key={strat}
               type="button"
-              className="ot-btn"
+              className="ot-seg-btn"
               aria-pressed={strategyFilter === strat}
               onClick={() => setStrategyFilter(strat)}
             >
-              {strat === "all" ? `All (${runs.length})` : strat}
+              {strat === "all"
+                ? `all_strategies (${runs.length})`
+                : `${strat} (${strategyCounts[strat] ?? 0})`}
             </button>
           ))}
         </div>
 
-        <div className="ot-filter-group">
+        <div className="ot-page-actions">
           <label className="visually-hidden" htmlFor="runs-source-filter">
-            Filter by run source
+            Source filter
           </label>
           <select
             id="runs-source-filter"
@@ -245,7 +248,7 @@ export default function RunsListPanel({
             onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
           >
             <option value="all">Source: All</option>
-            <option value="dev_sandbox">Local Sandbox (:8001)</option>
+            <option value="dev_sandbox">Sandbox (:8001)</option>
             <option value="measured">Measured (:8000)</option>
             <option value="synthetic">Synthetic Fixture</option>
           </select>
@@ -259,160 +262,249 @@ export default function RunsListPanel({
             value={sortOrder}
             onChange={(e) => setSortOrder(e.target.value as SortOrder)}
           >
-            <option value="loaded">Sort: Latest Loaded</option>
+            <option value="loaded">Sort: Latest</option>
             <option value="drops">Sort: Most Dropped</option>
             <option value="volume">Sort: Request Volume</option>
           </select>
-
-          <label className="visually-hidden" htmlFor="runs-search-input">
-            Search runs
-          </label>
-          <input
-            id="runs-search-input"
-            type="search"
-            className="ot-input"
-            placeholder="Search run ID, mode..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
         </div>
       </div>
 
-      {/* 2-Column Obsidian Run Cards */}
-      {filteredRuns.length === 0 ? (
-        <section className="ot-card">
-          <p className="ot-hint">
-            {runs.length === 0
-              ? "No rollout runs loaded yet. Use Feature Switches to trigger a live local test, or start the shared FastAPI backend with `make api`."
-              : "No runs match your current strategy/source filters."}
-          </p>
-        </section>
-      ) : (
-        <section className="ot-runs-grid" aria-label="Rollout run cards">
-          {filteredRuns.map((r) => {
-            const isSelected = r.run_id === selectedRunId;
-            const total = Math.max(1, r.requests_total);
-            const okPct = Math.round((r.requests_completed / total) * 100);
-            const failPct = Math.round((r.requests_failed / total) * 100);
-            const unobsPct = Math.max(0, 100 - okPct - failPct);
-            const clean =
-              r.requests_total > 0 && r.requests_failed === 0 && r.requests_unobserved === 0;
-            const hasDrops = r.requests_failed > 0;
-            const guide =
-              r.assigned_mode in MODE_GUIDE ? MODE_GUIDE[r.assigned_mode as ShutdownModeName] : null;
+      {/* 4 Quiet Obsidian KPI Cards */}
+      <section className="ot-kpi-grid-4" aria-label="Aggregate rollout metrics">
+        <article className="ot-kpi-card">
+          <div className="ot-kpi-top">
+            <span className="ot-label-upper">Total Rehearsals</span>
+            <span className="ot-badge">{agg.scorableRuns} with traffic</span>
+          </div>
+          <div className="ot-kpi-figure-row">
+            <span className="ot-kpi-figure">{agg.totalRuns}</span>
+            <span className="ot-kpi-unit">executions</span>
+          </div>
+          <div className="ot-kpi-foot">
+            <span>sandbox: {sandboxCount}</span>
+            <span>shared :8000: {sharedCount}</span>
+          </div>
+        </article>
 
-            return (
-              <article
-                key={r.run_id}
-                className={`ot-run-card ${isSelected ? "is-selected" : ""} ${
-                  hasDrops ? "has-drops" : clean ? "is-clean" : ""
-                }`}
-              >
-                <div className="ot-run-card-head">
-                  <span className="ot-run-id">{r.run_id}</span>
-                  <div className="ot-filter-group">
-                    <span
-                      className={`ot-badge ${
-                        r.origin === "dev_sandbox"
-                          ? "ot-badge-cyan"
-                          : r.synthetic
-                            ? "ot-badge-warn"
-                            : "ot-badge-ok"
+        <article className="ot-kpi-card">
+          <div className="ot-kpi-top">
+            <span className="ot-label-upper">Zero-Drop Pass Rate</span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--emerald)" }}>
+              target 100%
+            </span>
+          </div>
+          <div className="ot-kpi-figure-row">
+            <span className={`ot-kpi-figure ${agg.zeroDropRuns > 0 ? "tone-ok" : ""}`}>
+              {agg.zeroDropRate !== null ? formatPct(agg.zeroDropRate) : "N/A"}
+            </span>
+            <span className="ot-kpi-unit">
+              {agg.zeroDropRuns}/{agg.scorableRuns} clean
+            </span>
+          </div>
+          <div className="ot-progress-line">
+            <div className="ot-progress-fill" style={{ inlineSize: `${zeroDropPct}%` }} />
+          </div>
+        </article>
+
+        <article className="ot-kpi-card">
+          <div className="ot-kpi-top">
+            <span className="ot-label-upper">Request Survival</span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+              {agg.totalRequests} offered
+            </span>
+          </div>
+          <div className="ot-kpi-figure-row">
+            <span className="ot-kpi-figure">
+              {agg.requestSurvivalRate !== null ? formatPct(agg.requestSurvivalRate) : "N/A"}
+            </span>
+            <span className="ot-kpi-unit">{agg.totalCompleted} ok</span>
+          </div>
+          <div className="ot-kpi-foot">
+            <span>completed: {agg.totalCompleted}</span>
+            <span>unobserved: {agg.totalUnobserved}</span>
+          </div>
+        </article>
+
+        <article className="ot-kpi-card">
+          <div className="ot-kpi-top">
+            <span className="ot-label-upper">Dropped Requests</span>
+            <span
+              className="mono"
+              style={{
+                fontSize: "11px",
+                color: agg.worstDropRun ? "var(--rose)" : "var(--emerald)",
+              }}
+            >
+              {agg.worstDropRun ? `worst: ${agg.worstDropRun.requests_failed}` : "0 drops"}
+            </span>
+          </div>
+          <div className="ot-kpi-figure-row">
+            <span className={`ot-kpi-figure ${agg.totalFailed > 0 ? "tone-fail" : "tone-ok"}`}>
+              {agg.totalFailed}
+            </span>
+            <span className="ot-kpi-unit">
+              {agg.worstDropRun ? agg.worstDropRun.run_id : "all clean"}
+            </span>
+          </div>
+          <div className="ot-kpi-foot">
+            <span>runs w/ drops: {agg.runsWithDrops}</span>
+            <span>{survivalPct}% survived</span>
+          </div>
+        </article>
+      </section>
+
+      {/* Rehearsal Execution Log (Horizontal Rows matching Stitch Screen 1) */}
+      <section className="ot-log-panel" aria-labelledby="execution-log-heading">
+        <div className="ot-log-panel-head">
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <span id="execution-log-heading" className="ot-label-upper">
+              Rehearsal Execution Log
+            </span>
+            <span className="mono" style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>
+              Showing {filteredRuns.length} of {runs.length} runs
+            </span>
+          </div>
+          <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            active flag: {flags.shutdown_mode} ({flags.profile})
+          </span>
+        </div>
+
+        {filteredRuns.length === 0 ? (
+          <div style={{ padding: "24px 18px" }}>
+            <p className="ot-hint">
+              {runs.length === 0
+                ? "No runs recorded yet. Click Trigger Rehearsal above, or start the shared backend with `make api`."
+                : "No runs match your current strategy or source filters."}
+            </p>
+          </div>
+        ) : (
+          <div>
+            {filteredRuns.map((r) => {
+              const isSelected = r.run_id === selectedRunId;
+              const total = Math.max(1, r.requests_total);
+              const survivedPct = ((r.requests_completed / total) * 100).toFixed(
+                r.requests_failed > 0 ? 1 : 0,
+              );
+              const clean =
+                r.requests_total > 0 && r.requests_failed === 0 && r.requests_unobserved === 0;
+              const hasDrops = r.requests_failed > 0;
+
+              return (
+                <article
+                  key={r.run_id}
+                  className={`ot-run-row ${isSelected ? "is-selected" : ""}`}
+                >
+                  <div className="ot-run-row-id">
+                    <div
+                      className={`ot-run-status-icon ${
+                        hasDrops ? "tone-fail" : !clean ? "tone-warn" : ""
                       }`}
+                      aria-hidden="true"
                     >
-                      {r.origin === "dev_sandbox"
-                        ? "SANDBOX"
-                        : r.synthetic
-                          ? "SYNTHETIC"
-                          : "MEASURED"}
-                    </span>
-                    <span
-                      className={`ot-badge ${
-                        clean ? "ot-badge-ok" : hasDrops ? "ot-badge-fail" : "ot-badge-warn"
-                      }`}
-                    >
-                      {clean
-                        ? "0 DROPPED"
-                        : hasDrops
-                          ? `${r.requests_failed} DROPPED`
-                          : `${r.requests_unobserved} UNOBS`}
+                      {clean ? "✓" : hasDrops ? "!" : "?"}
+                    </div>
+                    <div className="ot-run-meta">
+                      <div className="ot-run-title-line">
+                        <span className="ot-run-id-text">{r.run_id}</span>
+                        <span
+                          className={`ot-badge ${
+                            r.origin === "dev_sandbox"
+                              ? "ot-badge-sky"
+                              : r.synthetic
+                                ? "ot-badge-warn"
+                                : "ot-badge-ok"
+                          }`}
+                        >
+                          {r.origin === "dev_sandbox"
+                            ? "SANDBOX"
+                            : r.synthetic
+                              ? "SYNTHETIC"
+                              : "MEASURED"}
+                        </span>
+                        <span className="ot-badge">{r.assigned_mode}</span>
+                      </div>
+                      <span className="ot-run-sub-line">
+                        profile: {r.profile} · state: {r.state} · {r.requests_total} reqs
+                      </span>
+                    </div>
+                  </div>
+
+                  <ShutdownCurve
+                    completed={r.requests_completed}
+                    failed={r.requests_failed}
+                    total={r.requests_total}
+                  />
+
+                  <div className="ot-col-metric">
+                    <span className="ot-col-metric-label">Completed</span>
+                    <span className="ot-col-metric-val tone-ok">
+                      {r.requests_completed}{" "}
+                      <span style={{ color: "var(--text-muted)", fontSize: "11px" }}>200</span>
                     </span>
                   </div>
-                </div>
 
-                <div className="ot-filter-group">
-                  <span className="ot-code-inline">{r.assigned_mode}</span>
-                  <span className="ot-badge">{r.profile}</span>
-                  <span className="ot-badge">{r.state}</span>
-                </div>
-
-                <div className="ot-run-metrics-row">
-                  <div className="ot-mini-metric">
-                    <span className="ot-label-sm">COMPLETED</span>
-                    <span className="ot-mini-metric-val tone-ok">
-                      {r.requests_completed}/{r.requests_total}
-                    </span>
-                  </div>
-                  <div className="ot-mini-metric">
-                    <span className="ot-label-sm">FAILED</span>
-                    <span
-                      className={`ot-mini-metric-val ${
-                        r.requests_failed > 0 ? "tone-fail" : ""
-                      }`}
-                    >
+                  <div className="ot-col-metric">
+                    <span className="ot-col-metric-label">Failed</span>
+                    <span className={`ot-col-metric-val ${hasDrops ? "tone-fail" : ""}`}>
                       {r.requests_failed}
                     </span>
                   </div>
-                  <div className="ot-mini-metric">
-                    <span className="ot-label-sm">UNOBSERVED</span>
+
+                  <div className="ot-col-metric">
+                    <span className="ot-col-metric-label">Unobserved</span>
                     <span
-                      className={`ot-mini-metric-val ${
+                      className={`ot-col-metric-val ${
                         r.requests_unobserved > 0 ? "tone-warn" : ""
                       }`}
                     >
                       {r.requests_unobserved}
                     </span>
                   </div>
-                </div>
 
-                <div
-                  className="ot-stacked-bar"
-                  role="img"
-                  aria-label={`${r.requests_completed} completed, ${r.requests_failed} failed, ${r.requests_unobserved} unobserved`}
-                >
-                  <div className="ot-bar-seg-ok" style={{ inlineSize: `${okPct}%` }} />
-                  <div className="ot-bar-seg-fail" style={{ inlineSize: `${failPct}%` }} />
-                  <div className="ot-bar-seg-warn" style={{ inlineSize: `${unobsPct}%` }} />
-                </div>
+                  <div className="ot-run-row-end">
+                    <span
+                      className={`ot-badge ${
+                        clean ? "ot-badge-ok" : hasDrops ? "ot-badge-fail" : "ot-badge-warn"
+                      }`}
+                    >
+                      <span
+                        className={`ot-status-pip ${
+                          clean ? "" : hasDrops ? "is-fail" : "is-warn"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {clean
+                        ? "100% SURVIVED"
+                        : hasDrops
+                          ? `${r.requests_failed} DROPPED (${survivedPct}%)`
+                          : `${r.requests_unobserved} UNOBS`}
+                    </span>
+                    <button
+                      type="button"
+                      className="ot-btn ot-btn-ghost ot-btn-sm"
+                      onClick={() => onInspectRun(r.run_id)}
+                    >
+                      Trace &rarr;
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-                <div className="ot-run-card-foot">
-                  <span className="ot-hint" style={{ fontSize: "11.5px" }}>
-                    {guide ? guide.role : "Recorded run"} · {okPct}% ok
-                  </span>
-                  <button
-                    type="button"
-                    className="ot-btn ot-btn-secondary"
-                    onClick={() => onInspectRun(r.run_id)}
-                  >
-                    View Timeline &amp; Trace &rarr;
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
-
-      {/* CLI Trigger Reference Strip */}
-      <div className="ot-cli-strip">
+      {/* Bottom Quiet CLI Strip */}
+      <div className="ot-cli-bar">
         <span>
-          <span style={{ color: "var(--text-muted)" }}>$</span> {cliCommand}{" "}
+          <span style={{ color: "var(--emerald)" }}>$</span>{" "}
+          <span style={{ color: "var(--text-primary)" }}>{cliCommand}</span>{" "}
           <span style={{ color: "var(--text-muted)" }}>
-            # Generate measured offline kind rollout artifacts for :8000
+            — generate measured offline kind rollout artifacts for :8000
           </span>
         </span>
-        <button type="button" className="ot-btn" onClick={() => void handleCopyCli()}>
-          {copiedCli ? "Copied!" : "Copy Command"}
+        <button type="button" className="ot-btn ot-btn-sm" onClick={() => void handleCopyCli()}>
+          {copiedCli ? "Copied" : "Copy"}
         </button>
       </div>
     </div>

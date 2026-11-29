@@ -14,6 +14,7 @@ interface SystemGuidePanelProps {
   devHealth: Fetched<DevHealth> | null;
   runs: Fetched<RunList> | null;
   results: Fetched<Results> | null;
+  onBackToRuns: () => void;
 }
 
 const colLabel = (label: string): CSSProperties =>
@@ -21,28 +22,28 @@ const colLabel = (label: string): CSSProperties =>
 
 const AREAS = [
   {
-    area: "A — Service, Deploy, Reducer & Dev UI",
+    area: "Area A — Service, Deploy, Reducer & Dev UI",
     owner: "Praneeth (@PraneethUday)",
     folders: "sample_service/, deploy/, reducer/, simple_web_testing/",
     done: "4 shutdown modes, keep-alive Connection: close fix, kind manifests, bounded reducer, doom replay CLI + shared-clock CI fix, Obsidian Telemetry dev UI + manual feature switcher.",
   },
   {
-    area: "B — Runner, Ledger & Replay Engine",
+    area: "Area B — Runner, Ledger & Replay Engine",
     owner: "Karthik (@JrGkOG, Lead)",
     folders: "runner/, tests/runner/",
     done: "Deterministic HTTP/1.1 traffic driver, dual rollout clocks (60 s guardrail), SQLite ledger, doom rehearse, doom watch, offline repair, kind_smoke CI.",
   },
   {
-    area: "C — Flagsmith, Scoring & Export",
+    area: "Area C — Flagsmith, Scoring & Export",
     owner: "Deepak (@deeepak-17)",
     folders: "flagsmith_integration/, experiments/, export/, scripts/",
-    done: "Flagsmith 6.7.0 local adapter & stop gate, durable conversion outbox, C06 frozen protocol, doom compare CLI (PR #45).",
+    done: "Flagsmith 6.7.0 local adapter & stop gate, durable conversion outbox, C06 frozen protocol, doom compare CLI.",
   },
   {
-    area: "D — API, Doomsday UI & Packaging",
+    area: "Area D — API, Doomsday UI & Packaging",
     owner: "Jayaram (@JSSriJayaram)",
     folders: "api/, web/, doom/, contracts/, docs/",
-    done: "FastAPI v1 read-only API (:8000), Doomsday-themed UI (:5173), shared doom CLI + doom inspect, make demo-offline.",
+    done: "FastAPI v1 read-only API (:8000), Doomsday UI (:5173), shared doom CLI + doom inspect, make demo-offline.",
   },
 ];
 
@@ -51,6 +52,7 @@ export default function SystemGuidePanel({
   devHealth,
   runs,
   results,
+  onBackToRuns,
 }: SystemGuidePanelProps) {
   const [probeResult, setProbeResult] = useState<Fetched<unknown> | null>(null);
   const [probing, setProbing] = useState(false);
@@ -63,86 +65,64 @@ export default function SystemGuidePanel({
   };
 
   return (
-    <div className="ot-panel-stack">
-      {/* 1. Plain-English Overview */}
-      <section className="ot-card ot-card-surface1" aria-labelledby="guide-what-heading">
-        <div className="ot-card-head" style={{ borderBlockEnd: 0, paddingBlockEnd: 0 }}>
-          <div>
-            <p className="ot-section-eyebrow">SYSTEM OVERVIEW &amp; DIAGNOSTICS</p>
-            <h2 id="guide-what-heading" className="ot-page-title">
-              How Dr Doom Works &amp; Live API Health
-            </h2>
-            <p className="ot-card-sub">
-              Kubernetes Graceful Shutdown Experimentation · Flagsmith Feature Flags · Minimal
-              Regression Replay
-            </p>
-          </div>
-          <span className="ot-badge ot-badge-ok">ZERO SECRETS IN BROWSER</span>
+    <div className="ot-view">
+      {/* Page Header */}
+      <div className="ot-page-header">
+        <div className="ot-page-header-left">
+          <nav className="ot-breadcrumbs" aria-label="Breadcrumbs">
+            <ol>
+              <li>
+                <a
+                  href="#runs"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onBackToRuns();
+                  }}
+                >
+                  Dr Doom
+                </a>
+              </li>
+              <li>
+                <a href="#system" aria-current="page" onClick={(e) => e.preventDefault()}>
+                  System &amp; API
+                </a>
+              </li>
+            </ol>
+          </nav>
+          <h1 className="ot-page-title">System Diagnostics &amp; API Health</h1>
+          <p className="ot-page-sub">
+            Live proxy connectivity (<code className="ot-code-inline">/api</code> &rarr;{" "}
+            <code className="ot-code-inline">:8000</code>,{" "}
+            <code className="ot-code-inline">/dev-api</code> &rarr;{" "}
+            <code className="ot-code-inline">:8001</code>) · zero Flagsmith secrets in browser.
+          </p>
         </div>
 
-        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "13px" }}>
-          When Kubernetes rolls out a new pod version, the old container must stop cleanly without
-          cutting off active HTTP/1.1 clients. <strong style={{ color: "var(--text-primary)" }}>Dr Doom</strong>{" "}
-          lets Flagsmith pick the shutdown strategy at <code className="ot-code-inline">preStop</code>,
-          counts saved, dropped, and unobserved requests truthfully, and reduces failures into minimal
-          deterministic CI tests.
-        </p>
-
-        <div className="ot-glossary-grid">
-          <div className="ot-glossary-item">
-            <strong>Live Sandbox (:8001)</strong>
-            <span>
-              Runs Area A&apos;s real aiohttp service locally (~1 s time-scaled) so you can flip
-              manual switches and verify HTTP 409 kill-switch blocking safely.
-            </span>
-          </div>
-          <div className="ot-glossary-item">
-            <strong>Shared API (:8000)</strong>
-            <span>
-              Read-only FastAPI v1 backend serving recorded kind rollouts and C06 experiment results
-              to both this Obsidian Telemetry UI and the main UI.
-            </span>
-          </div>
-          <div className="ot-glossary-item">
-            <strong>CLI (`doom`)</strong>
-            <span>
-              Five developer commands: <code className="ot-code-inline">inspect</code>,{" "}
-              <code className="ot-code-inline">rehearse</code>,{" "}
-              <code className="ot-code-inline">compare</code>,{" "}
-              <code className="ot-code-inline">replay</code>, and{" "}
-              <code className="ot-code-inline">watch</code>.
-            </span>
-          </div>
-          <div className="ot-glossary-item">
-            <strong>Truthful Telemetry</strong>
-            <span>
-              Completed, Failed, and Unobserved are strictly separated; synthetic fixtures and
-              sandbox runs are explicitly badged everywhere.
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Live API & Sandbox Diagnostics */}
-      <section className="ot-card" aria-labelledby="api-health-heading">
-        <div className="ot-card-head">
-          <div>
-            <p className="ot-section-eyebrow">PROXY &amp; CONTRACT HEALTH</p>
-            <h2 id="api-health-heading" className="ot-card-title">
-              Endpoint Telemetry (:8000 &amp; :8001)
-            </h2>
-            <p className="ot-card-sub">
-              Vite proxy routes: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001
-            </p>
-          </div>
+        <div className="ot-page-actions">
           <button
             type="button"
-            className="ot-btn ot-btn-secondary"
+            className="ot-btn"
             disabled={probing}
             onClick={() => void handleProbePost()}
           >
-            {probing ? "Probing..." : "Test POST /api/v1/runs (Expect 501)"}
+            {probing ? "Probing..." : "Test POST /api/v1/runs (501)"}
           </button>
+        </div>
+      </div>
+
+      {/* Live Endpoint Diagnostics Table */}
+      <section className="ot-card" aria-labelledby="api-health-heading">
+        <div className="ot-card-head">
+          <div>
+            <h2 id="api-health-heading" className="ot-card-title">
+              Endpoint Health &amp; Contract Status
+            </h2>
+            <p className="ot-card-sub">
+              Checks both the local manual-switch sandbox (:8001) and the shared read-only FastAPI
+              v1 backend (:8000).
+            </p>
+          </div>
+          <span className="ot-badge ot-badge-ok">no keys in browser</span>
         </div>
 
         <div className="ot-table-wrapper" tabIndex={0} role="region" aria-label="Endpoint health">
@@ -165,7 +145,7 @@ export default function SystemGuidePanel({
                 <td style={colLabel("Purpose")}>Local manual feature-switch sandbox (:8001)</td>
                 <td style={colLabel("Status")}>
                   <span className={`ot-badge ${devHealth?.ok ? "ot-badge-ok" : "ot-badge-warn"}`}>
-                    {devHealth?.ok ? "200 ONLINE" : "OFFLINE (PREVIEW)"}
+                    {devHealth?.ok ? "200 Online" : "Offline (Preview)"}
                   </span>
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -179,7 +159,7 @@ export default function SystemGuidePanel({
                 <td style={colLabel("Purpose")}>Shared FastAPI liveness (:8000)</td>
                 <td style={colLabel("Status")}>
                   <span className={`ot-badge ${health?.ok ? "ot-badge-ok" : "ot-badge-fail"}`}>
-                    {health?.ok ? "200 OK" : health ? health.error : "LOADING"}
+                    {health?.ok ? "200 OK" : health ? health.error : "Loading"}
                   </span>
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -197,7 +177,7 @@ export default function SystemGuidePanel({
                       ? `200 OK (${runs.data.runs.length} runs)`
                       : runs
                         ? runs.error
-                        : "LOADING"}
+                        : "Loading"}
                   </span>
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -215,7 +195,7 @@ export default function SystemGuidePanel({
                       ? `200 OK (${results.data.protocol_version})`
                       : results
                         ? results.error
-                        : "LOADING"}
+                        : "Loading"}
                   </span>
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -241,7 +221,7 @@ export default function SystemGuidePanel({
                         : "200"}
                     </span>
                   ) : (
-                    <span className="ot-badge">NOT TESTED</span>
+                    <span className="ot-badge">Not tested</span>
                   )}
                 </td>
                 <td className="num" style={colLabel("Latency")}>
@@ -253,7 +233,7 @@ export default function SystemGuidePanel({
         </div>
       </section>
 
-      {/* 3. Progressive Disclosures */}
+      {/* Architecture Summary + Collapsible Matrix & CLI */}
       <details className="ot-disclosure">
         <summary>Team Ownership Matrix (Areas A–D)</summary>
         <div className="ot-disclosure-body">
@@ -286,8 +266,8 @@ export default function SystemGuidePanel({
         </div>
       </details>
 
-      <details className="ot-disclosure">
-        <summary>Quick Local Commands (Copy-Paste)</summary>
+      <details className="ot-disclosure" open>
+        <summary>Local Development Commands</summary>
         <div className="ot-disclosure-body">
           <pre className="ot-terminal">{`make api
 make -C simple_web_testing simpleUI

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  aggregateRunsTelemetry,
   getDevHealth,
   getHealth,
   getManualFlags,
@@ -8,6 +7,7 @@ import {
   getRun,
   getRuns,
   getSandboxRuns,
+  triggerCompareAll,
   triggerSandboxRun,
   type DevHealth,
   type Fetched,
@@ -39,14 +39,14 @@ const DEFAULT_FLAGS: ManualFlagState = {
 };
 
 const TAB_TITLES: Record<TabId, string> = {
-  switches: "Feature Switches | Dr Doom Obsidian Telemetry",
-  runs: "Runs List | Dr Doom Obsidian Telemetry",
-  detail: "Run Detail & Timeline | Dr Doom Obsidian Telemetry",
-  results: "Strategy Results | Dr Doom Obsidian Telemetry",
-  guide: "System & API | Dr Doom Obsidian Telemetry",
+  runs: "Rollout Runs | Dr Doom",
+  switches: "Feature Switches | Dr Doom",
+  detail: "Run Lifecycle | Dr Doom",
+  results: "Strategy Benchmarks | Dr Doom",
+  guide: "System & API | Dr Doom",
 };
 
-const TAB_IDS: TabId[] = ["switches", "runs", "detail", "results", "guide"];
+const TAB_IDS: TabId[] = ["runs", "switches", "detail", "results", "guide"];
 
 function summarizeRecord(record: RunRecord): RunSummary {
   return {
@@ -63,7 +63,7 @@ function summarizeRecord(record: RunRecord): RunSummary {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("switches");
+  const [activeTab, setActiveTab] = useState<TabId>("runs");
   const [autoPoll, setAutoPoll] = useState(true);
   const [health, setHealth] = useState<Fetched<HealthStatus> | null>(null);
   const [devHealth, setDevHealth] = useState<Fetched<DevHealth> | null>(null);
@@ -75,15 +75,15 @@ export default function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [sharedRunDetail, setSharedRunDetail] = useState<Fetched<RunRecord> | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickBusy, setQuickBusy] = useState<"single" | "compare" | null>(null);
   const [globalNotice, setGlobalNotice] = useState<{
     tone: "ok" | "warn" | "fail" | "info";
     text: string;
   } | null>(null);
 
   const panelRefs = useRef<Record<TabId, HTMLDivElement | null>>({
-    switches: null,
     runs: null,
+    switches: null,
     detail: null,
     results: null,
     guide: null,
@@ -149,8 +149,6 @@ export default function App() {
     return merged;
   }, [sandboxSummaries, runs]);
 
-  const aggregate = useMemo(() => aggregateRunsTelemetry(combinedRuns), [combinedRuns]);
-
   useEffect(() => {
     if (combinedRuns.length === 0) return;
     setSelectedRunId((prev) => {
@@ -207,38 +205,73 @@ export default function App() {
     setActiveTab("detail");
   };
 
-  const handleQuickTrigger = async () => {
+  const handleQuickSingle = async () => {
     if (!devHealth?.ok) {
       setActiveTab("switches");
       setGlobalNotice({
         tone: "warn",
-        text: "Local sandbox bridge (:8001) is offline. Run `make -C simple_web_testing simpleUI` to execute live rollouts.",
+        text: "Sandbox bridge (:8001) is offline. Start it via `make -C simple_web_testing simpleUI`.",
       });
       return;
     }
-    setQuickBusy(true);
+    setQuickBusy("single");
     setGlobalNotice(null);
     const res = await triggerSandboxRun(108);
-    setQuickBusy(false);
+    setQuickBusy(null);
     if (res.ok) {
       setFlags(res.data.flags);
       handleSandboxRunCreated(res.data.record);
       setSelectedRunId(res.data.record.run_id);
-      setActiveTab("detail");
       setGlobalNotice({
         tone: res.data.summary.requests_failed === 0 ? "ok" : "fail",
-        text: `Live rollout ${res.data.record.run_id} (${res.data.summary.assigned_mode}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
+        text: `Completed ${res.data.record.run_id} (${res.data.summary.assigned_mode}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
       });
     } else if (res.status === 409) {
       setActiveTab("switches");
       setGlobalNotice({
         tone: "warn",
-        text: `BLOCKED BY KILL SWITCH (HTTP 409): ${res.error}`,
+        text: `Blocked by kill switch (HTTP 409): ${res.error}`,
       });
     } else {
       setGlobalNotice({
         tone: "fail",
-        text: `Quick rollout failed: ${res.error}`,
+        text: `Rehearsal failed: ${res.error}`,
+      });
+    }
+  };
+
+  const handleQuickCompare = async () => {
+    if (!devHealth?.ok) {
+      setActiveTab("switches");
+      setGlobalNotice({
+        tone: "warn",
+        text: "Sandbox bridge (:8001) is offline. Start it via `make -C simple_web_testing simpleUI`.",
+      });
+      return;
+    }
+    setQuickBusy("compare");
+    setGlobalNotice(null);
+    const res = await triggerCompareAll(108);
+    setQuickBusy(null);
+    if (res.ok) {
+      setFlags(res.data.flags);
+      res.data.comparisons.forEach((row) => handleSandboxRunCreated(row.record));
+      const latest = res.data.comparisons[res.data.comparisons.length - 1]?.record;
+      if (latest) setSelectedRunId(latest.run_id);
+      setGlobalNotice({
+        tone: "ok",
+        text: `4-mode comparison finished (${res.data.flags.profile}) — added 4 sandbox runs to the log.`,
+      });
+    } else if (res.status === 409) {
+      setActiveTab("switches");
+      setGlobalNotice({
+        tone: "warn",
+        text: `Blocked by kill switch (HTTP 409): ${res.error}`,
+      });
+    } else {
+      setGlobalNotice({
+        tone: "fail",
+        text: `Comparison failed: ${res.error}`,
       });
     }
   };
@@ -257,36 +290,11 @@ export default function App() {
     combinedRuns.some((r) => r.synthetic) || (results?.ok ? results.data.synthetic : false);
 
   const navItems: NavItemDef[] = [
-    {
-      id: "switches",
-      label: "Feature Switches",
-      badgeText: !flags.rehearsals_enabled ? "OFF" : devHealth?.ok ? "LIVE" : "PRV",
-      badgeTone: !flags.rehearsals_enabled ? "fail" : devHealth?.ok ? "ok" : "warn",
-    },
-    {
-      id: "runs",
-      label: "Runs List",
-      badgeText: String(combinedRuns.length),
-      badgeTone: "neutral",
-    },
-    {
-      id: "detail",
-      label: "Run Detail",
-      badgeText: selectedRunId ? "TRACE" : "IDLE",
-      badgeTone: selectedRunId ? "cyan" : "neutral",
-    },
-    {
-      id: "results",
-      label: "Strategy Results",
-      badgeText: `${envCount} ENV`,
-      badgeTone: "cyan",
-    },
-    {
-      id: "guide",
-      label: "System & API",
-      badgeText: health?.ok ? "OK" : "OFF",
-      badgeTone: health?.ok ? "ok" : "fail",
-    },
+    { id: "runs", label: "Rollout Runs", count: String(combinedRuns.length) },
+    { id: "switches", label: "Feature Switches", count: flags.rehearsals_enabled ? "ON" : "OFF" },
+    { id: "detail", label: "Run Lifecycle" },
+    { id: "results", label: "Strategy Benchmarks", count: envCount > 0 ? String(envCount) : undefined },
+    { id: "guide", label: "System & API" },
   ];
 
   const panelHiddenAttr = (id: TabId) =>
@@ -305,7 +313,6 @@ export default function App() {
         health={health}
         devHealth={devHealth}
         flags={flags}
-        aggregate={aggregate}
       />
 
       <div className="ot-workspace">
@@ -316,8 +323,7 @@ export default function App() {
           autoPoll={autoPoll}
           onTogglePoll={() => setAutoPoll((v) => !v)}
           onRefresh={handleManualRefresh}
-          onQuickTrigger={() => void handleQuickTrigger()}
-          quickBusy={quickBusy}
+          onNavigate={setActiveTab}
           lastUpdated={lastUpdated}
           anySynthetic={anySynthetic}
         />
@@ -327,19 +333,39 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className={`ot-alert tone-${globalNotice.tone}`}
-              style={{ marginBlockEnd: "1rem" }}
+              className={`ot-banner tone-${globalNotice.tone}`}
+              style={{ marginBlockEnd: "20px" }}
             >
               <span>{globalNotice.text}</span>
               <button
                 type="button"
-                className="ot-btn"
+                className="ot-btn ot-btn-sm"
                 onClick={() => setGlobalNotice(null)}
               >
                 Dismiss
               </button>
             </div>
           )}
+
+          <div
+            ref={(el) => {
+              panelRefs.current.runs = el;
+            }}
+            role="tabpanel"
+            aria-labelledby="tab-runs"
+            hidden={panelHiddenAttr("runs")}
+          >
+            <RunsListPanel
+              runs={combinedRuns}
+              selectedRunId={selectedRunId}
+              flags={flags}
+              quickBusy={quickBusy}
+              onInspectRun={handleInspectRun}
+              onOpenSwitches={() => setActiveTab("switches")}
+              onTriggerSingle={() => void handleQuickSingle()}
+              onTriggerCompare={() => void handleQuickCompare()}
+            />
+          </div>
 
           <div
             ref={(el) => {
@@ -355,22 +381,7 @@ export default function App() {
               onFlagsChanged={setFlags}
               onSandboxRunCreated={handleSandboxRunCreated}
               onInspectRun={handleInspectRun}
-            />
-          </div>
-
-          <div
-            ref={(el) => {
-              panelRefs.current.runs = el;
-            }}
-            role="tabpanel"
-            aria-labelledby="tab-runs"
-            hidden={panelHiddenAttr("runs")}
-          >
-            <RunsListPanel
-              runs={combinedRuns}
-              selectedRunId={selectedRunId}
-              onInspectRun={handleInspectRun}
-              onOpenSwitches={() => setActiveTab("switches")}
+              onBackToRuns={() => setActiveTab("runs")}
             />
           </div>
 
@@ -400,7 +411,7 @@ export default function App() {
             aria-labelledby="tab-results"
             hidden={panelHiddenAttr("results")}
           >
-            <ResultsPanel results={results} />
+            <ResultsPanel results={results} onBackToRuns={() => setActiveTab("runs")} />
           </div>
 
           <div
@@ -416,16 +427,14 @@ export default function App() {
               devHealth={devHealth}
               runs={runs}
               results={results}
+              onBackToRuns={() => setActiveTab("runs")}
             />
           </div>
         </main>
 
         <footer className="ot-footer">
-          <span>
-            Dr Doom — Simple Web Testing UI (Obsidian Telemetry · Development Use Only · No
-            Flagsmith Keys in Browser)
-          </span>
-          <span>Proxies: /api &amp; /health &rarr; :8000 · /dev-api &rarr; :8001</span>
+          <span>Dr Doom — Simple Web Testing UI (Development Use Only · No Flagsmith Keys)</span>
+          <span>/api &rarr; :8000 · /dev-api &rarr; :8001</span>
         </footer>
       </div>
     </div>

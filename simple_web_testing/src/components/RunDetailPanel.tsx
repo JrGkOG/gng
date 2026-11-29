@@ -38,7 +38,7 @@ export default function RunDetailPanel({
   onBackToList,
   onOpenSwitches,
 }: RunDetailPanelProps) {
-  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
+  const [matrixFilter, setMatrixFilter] = useState<OutcomeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedReqId, setSelectedReqId] = useState<string | null>(null);
 
@@ -58,6 +58,7 @@ export default function RunDetailPanel({
     }
     const firstDrop = record.requests.find((r) => r.outcome === "failed");
     setSelectedReqId(firstDrop?.request_id ?? record.requests[0].request_id);
+    setMatrixFilter("all");
   }, [record?.run_id]);
 
   const inspectedRequest: RequestEvent | null = useMemo(() => {
@@ -69,7 +70,7 @@ export default function RunDetailPanel({
     if (!record) return [];
     const q = searchQuery.trim().toLowerCase();
     return record.requests.filter((r) => {
-      if (outcomeFilter !== "all" && r.outcome !== outcomeFilter) return false;
+      if (matrixFilter !== "all" && r.outcome !== matrixFilter) return false;
       if (!q) return true;
       return (
         r.request_id.toLowerCase().includes(q) ||
@@ -78,7 +79,7 @@ export default function RunDetailPanel({
         String(r.http_status ?? "").includes(q)
       );
     });
-  }, [record, outcomeFilter, searchQuery]);
+  }, [record, matrixFilter, searchQuery]);
 
   const podSummary = useMemo(() => {
     if (!record) return { oldPods: [] as string[], otherPods: [] as string[] };
@@ -88,9 +89,10 @@ export default function RunDetailPanel({
     record.requests.forEach((r) => {
       if (r.pod_uid) allPods.add(r.pod_uid);
     });
-    const oldPods = Array.from(oldSet);
-    const otherPods = Array.from(allPods).filter((uid) => !oldSet.has(uid));
-    return { oldPods, otherPods };
+    return {
+      oldPods: Array.from(oldSet),
+      otherPods: Array.from(allPods).filter((uid) => !oldSet.has(uid)),
+    };
   }, [record]);
 
   const dominantError = useMemo(() => {
@@ -117,16 +119,68 @@ export default function RunDetailPanel({
       : null;
 
   return (
-    <div className="ot-panel-stack">
-      {/* Sticky Context & Run Selector Strip */}
-      <div className="ot-context-bar" role="region" aria-label="Selected run context">
-        <div className="ot-breadcrumb">
-          <button type="button" className="ot-btn" onClick={onBackToList}>
-            &larr; RUNS
-          </button>
-          <span style={{ color: "var(--text-muted)" }}>/</span>
+    <div className="ot-view">
+      {/* Page Header & Breadcrumb Context Strip (Stitch Screen 2) */}
+      <div className="ot-page-header">
+        <div className="ot-page-header-left">
+          <nav className="ot-breadcrumbs" aria-label="Breadcrumbs">
+            <ol>
+              <li>
+                <a
+                  href="#runs"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onBackToList();
+                  }}
+                >
+                  RUNS
+                </a>
+              </li>
+              <li>
+                <a href="#detail" aria-current="page" onClick={(e) => e.preventDefault()}>
+                  {selectedRunId ?? "No Run Selected"}
+                </a>
+              </li>
+            </ol>
+          </nav>
+
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
+            <h1 className="ot-page-title">Run Lifecycle</h1>
+            {record && (
+              <>
+                <span className="ot-badge ot-badge-sky">{record.assignment.assigned_mode}</span>
+                <span className="ot-badge">{record.profile}</span>
+              </>
+            )}
+            {metrics && (
+              <span
+                className={`ot-badge ${
+                  metrics.failed > 0
+                    ? "ot-badge-fail"
+                    : metrics.unobserved > 0
+                      ? "ot-badge-warn"
+                      : "ot-badge-ok"
+                }`}
+              >
+                <span
+                  className={`ot-status-pip ${
+                    metrics.failed > 0 ? "is-fail" : metrics.unobserved > 0 ? "is-warn" : ""
+                  }`}
+                  aria-hidden="true"
+                />
+                {metrics.failed > 0
+                  ? `${metrics.failed} Dropped`
+                  : metrics.unobserved > 0
+                    ? `${metrics.unobserved} Unobserved`
+                    : "0 Dropped"}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="ot-page-actions">
           <label className="visually-hidden" htmlFor="detail-run-switcher">
-            Select rollout run
+            Select run
           </label>
           <select
             id="detail-run-switcher"
@@ -134,52 +188,23 @@ export default function RunDetailPanel({
             value={selectedRunId ?? ""}
             onChange={(e) => onSelectRun(e.target.value)}
             disabled={runs.length === 0}
+            style={{ maxInlineSize: "240px" }}
           >
             {runs.length === 0 ? (
               <option value="">No runs loaded</option>
             ) : (
               runs.map((r) => (
                 <option key={r.run_id} value={r.run_id}>
-                  {r.run_id} ({r.assigned_mode} · {r.requests_failed} dropped)
+                  {r.run_id} ({r.assigned_mode})
                 </option>
               ))
             )}
           </select>
-          {record && (
-            <>
-              <span className="ot-badge ot-badge-cyan">{record.assignment.assigned_mode}</span>
-              <span className="ot-badge">{record.profile}</span>
-            </>
-          )}
-        </div>
-
-        <div className="ot-filter-group">
-          {metrics && (
-            <span
-              className={`ot-badge ${
-                metrics.failed > 0
-                  ? "ot-badge-fail"
-                  : metrics.unobserved > 0
-                    ? "ot-badge-warn"
-                    : "ot-badge-ok"
-              }`}
-            >
-              {metrics.failed > 0
-                ? `${metrics.failed} DROPPED`
-                : metrics.unobserved > 0
-                  ? `${metrics.unobserved} UNOBSERVED`
-                  : "0 DROPPED"}
-            </span>
-          )}
           <button type="button" className="ot-btn" onClick={onOpenSwitches}>
             Switch Flags
           </button>
           {record && (
-            <button
-              type="button"
-              className="ot-btn ot-btn-primary"
-              onClick={handleDownloadJson}
-            >
+            <button type="button" className="ot-btn ot-btn-primary" onClick={handleDownloadJson}>
               Export JSON
             </button>
           )}
@@ -189,8 +214,8 @@ export default function RunDetailPanel({
       {!selectedRunId && (
         <section className="ot-card">
           <p className="ot-hint">
-            No run selected yet. Trigger a live local rollout in <strong>Feature Switches</strong> or
-            pick a run from <strong>Runs List</strong>.
+            No run selected. Trigger a live rollout in <strong>Rollout Runs</strong> or{" "}
+            <strong>Feature Switches</strong> to inspect its lifecycle trace.
           </p>
         </section>
       )}
@@ -202,255 +227,235 @@ export default function RunDetailPanel({
       )}
 
       {runDetail && !runDetail.ok && (
-        <div className="ot-alert tone-fail" role="alert">
+        <div className="ot-banner tone-fail" role="alert">
           <span>
-            <strong>[LOAD ERROR]</strong> Could not load{" "}
-            <code className="ot-code-inline">{selectedRunId}</code>: {runDetail.error}
+            Could not load <code className="ot-code-inline">{selectedRunId}</code>:{" "}
+            {runDetail.error}
           </span>
         </div>
       )}
 
       {record && metrics && clocks && verdict && (
         <>
-          {/* Truthfulness / Origin Banners */}
+          {/* Truthfulness / Origin Notes (Preserving synthetic: true distinction) */}
           {record.synthetic && selectedOrigin !== "dev_sandbox" && (
-            <div className="ot-alert" role="note">
+            <div className="ot-banner tone-warn" role="note">
               <span>
-                <strong>[SYNTHETIC FIXTURE]</strong> Example contract fixture — not a live measured
-                rollout. Run a switch test or <code className="ot-code-inline">make demo-offline</code>{" "}
-                for real measurements.
+                <strong>Synthetic fixture</strong> — example contract data, not a measured kind
+                rollout. Run <code className="ot-code-inline">make demo-offline</code> or trigger a
+                switch test for live traffic.
               </span>
             </div>
           )}
 
           {selectedOrigin === "dev_sandbox" && (
-            <div className="ot-alert tone-info" role="note">
+            <div className="ot-banner tone-info" role="note">
               <span>
-                <strong>[LOCAL DEV SANDBOX · SIMULATED TRAFFIC]</strong> Executed against Area
-                A&apos;s real aiohttp service with time-scaled sleeps (~1 s wall time, not a scored
-                kind cluster run).
+                <strong>Local dev sandbox (synthetic)</strong> — time-scaled HTTP/1.1 run against
+                Area A&apos;s aiohttp service (not a scored kind cluster rollout).
               </span>
             </div>
           )}
 
-          {/* 6-Up Obsidian Telemetry Strip (Stitch Screen 2) */}
-          <section className="ot-kpi-grid-6" aria-label="Run telemetry metrics">
+          {/* 6-Up Metric Strip (Stitch Screen 2) */}
+          <section className="ot-kpi-grid-6" aria-label="Run lifecycle telemetry">
             <article className="ot-kpi-card">
-              <span className="ot-label-sm">TOTAL REQUESTS</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value">{metrics.scheduled}</span>
+              <span className="ot-label-upper">Total Injected</span>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">{metrics.scheduled}</span>
+                <span className="ot-kpi-unit">req</span>
               </div>
-              <div className="ot-kpi-sub">
+              <div className="ot-kpi-foot">
                 <span>HTTP/{record.client_settings.http_version}</span>
                 <span>c={record.client_settings.concurrency}</span>
               </div>
             </article>
 
-            <article className="ot-kpi-card tone-ok">
-              <span className="ot-label-sm">COMPLETED CLEAN</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value">{metrics.completed}</span>
-                <span className="ot-kpi-delta" style={{ color: "var(--emerald)" }}>
+            <article className="ot-kpi-card">
+              <span className="ot-label-upper">Completed Clean</span>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure tone-ok">{metrics.completed}</span>
+                <span className="ot-kpi-unit" style={{ color: "var(--emerald)" }}>
                   {formatPct(metrics.completionRate)}
                 </span>
               </div>
-              <div className="ot-kpi-sub">
-                <span>HTTP 200 OK</span>
+              <div className="ot-kpi-foot">
+                <span>HTTP 200</span>
                 <span>p50 {formatMs(metrics.latency.medianMs)}</span>
               </div>
             </article>
 
-            <article className={`ot-kpi-card ${metrics.failed > 0 ? "tone-fail" : ""}`}>
-              <span className="ot-label-sm">DROPPED / FAILED</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value">{metrics.failed}</span>
-                <span className="ot-kpi-delta">{formatPct(metrics.failureRate)}</span>
+            <article className="ot-kpi-card">
+              <span className="ot-label-upper">Dropped Requests</span>
+              <div className="ot-kpi-figure-row">
+                <span className={`ot-kpi-figure ${metrics.failed > 0 ? "tone-fail" : ""}`}>
+                  {metrics.failed}
+                </span>
+                <span className="ot-kpi-unit">{formatPct(metrics.failureRate)}</span>
               </div>
-              <div className="ot-kpi-sub">
-                <span>{dominantError ?? "Zero resets / 5xx"}</span>
-              </div>
-            </article>
-
-            <article className={`ot-kpi-card ${metrics.unobserved > 0 ? "tone-warn" : ""}`}>
-              <span className="ot-label-sm">UNOBSERVED</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value">{metrics.unobserved}</span>
-              </div>
-              <div className="ot-kpi-sub">
-                <span>Never assumed safe</span>
+              <div className="ot-kpi-foot">
+                <span>{dominantError ?? "zero resets"}</span>
               </div>
             </article>
 
-            <article
-              className={`ot-kpi-card ${
-                clocks.guardrailOver60s === true
-                  ? "tone-fail"
-                  : clocks.guardrailOver60s === false
-                    ? "tone-cyan"
-                    : ""
-              }`}
-            >
-              <span className="ot-label-sm">GUARDRAIL TIME</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value" style={{ fontSize: "22px" }}>
+            <article className="ot-kpi-card">
+              <span className="ot-label-upper">Unobserved</span>
+              <div className="ot-kpi-figure-row">
+                <span className={`ot-kpi-figure ${metrics.unobserved > 0 ? "tone-warn" : ""}`}>
+                  {metrics.unobserved}
+                </span>
+                <span className="ot-kpi-unit">unknown</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>never assumed ok</span>
+              </div>
+            </article>
+
+            <article className="ot-kpi-card">
+              <span className="ot-label-upper">Guardrail Time</span>
+              <div className="ot-kpi-figure-row">
+                <span
+                  className={`ot-kpi-figure ${
+                    clocks.guardrailOver60s === true ? "tone-fail" : ""
+                  }`}
+                  style={{ fontSize: "20px" }}
+                >
                   {clocks.guardrailDurationMs !== null ? formatMs(clocks.guardrailDurationMs) : "N/A"}
                 </span>
               </div>
-              <div className="ot-kpi-sub">
+              <div className="ot-kpi-foot">
                 <span>
                   {clocks.guardrailOver60s === null
-                    ? "Not recorded"
+                    ? "unrecorded"
                     : clocks.guardrailOver60s
-                      ? "OVER 60s limit"
-                      : "PASS <= 60s"}
+                      ? "over 60s limit"
+                      : "within 60s SLA"}
                 </span>
               </div>
             </article>
 
-            <article
-              className={`ot-kpi-card ${
-                metrics.modeMatchesAssigned === true
-                  ? "tone-ok"
-                  : metrics.modeMatchesAssigned === false
-                    ? "tone-fail"
-                    : ""
-              }`}
-            >
-              <span className="ot-label-sm">MODE MATCH</span>
-              <div className="ot-kpi-value-row">
-                <span className="ot-kpi-value" style={{ fontSize: "22px" }}>
+            <article className="ot-kpi-card">
+              <span className="ot-label-upper">Mode Verification</span>
+              <div className="ot-kpi-figure-row">
+                <span
+                  className={`ot-kpi-figure ${
+                    metrics.modeMatchesAssigned === true
+                      ? "tone-ok"
+                      : metrics.modeMatchesAssigned === false
+                        ? "tone-fail"
+                        : ""
+                  }`}
+                  style={{ fontSize: "20px" }}
+                >
                   {metrics.modeMatchesAssigned === true
-                    ? "MATCH"
+                    ? "Match"
                     : metrics.modeMatchesAssigned === false
-                      ? "MISMATCH"
+                      ? "Mismatch"
                       : "N/A"}
                 </span>
               </div>
-              <div className="ot-kpi-sub">
+              <div className="ot-kpi-foot">
                 <span>
-                  {metrics.appliedModes.length > 0 ? metrics.appliedModes.join(", ") : "no pod log"}
+                  {metrics.appliedModes.length > 0 ? metrics.appliedModes.join(", ") : "no log"}
                 </span>
               </div>
             </article>
           </section>
 
-          {/* Plain-English Verdict Hero */}
-          <section className={`ot-verdict-banner tone-${verdict.tone}`}>
-            <div>
-              <p className="ot-verdict-title">{verdict.headline}</p>
-              <p className="ot-verdict-detail">
-                {verdict.detail}
-                {modeInfo ? ` — ${modeInfo.plainEnglish}` : ""}
-              </p>
+          {/* Old vs Replacement ReplicaTarget Bar (Stitch Screen 2) */}
+          <section className="ot-replica-bar" aria-label="Pod cutover targets">
+            <div className="ot-replica-box">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span className="ot-label-upper">Old ReplicaTarget</span>
+                <span className="ot-badge ot-badge-warn">Terminating</span>
+              </div>
+              {podSummary.oldPods.length === 0 ? (
+                <span className="ot-hint">No old_pod_uids recorded in rollout metadata.</span>
+              ) : (
+                podSummary.oldPods.map((uid) => {
+                  const reqCount = record.requests.filter((r) => r.pod_uid === uid).length;
+                  const evs = record.pod_events.filter((e) => e.pod_uid === uid);
+                  return (
+                    <div key={uid} style={{ display: "grid", gap: "3px" }}>
+                      <code className="ot-code-inline" style={{ justifySelf: "start" }}>
+                        {uid}
+                      </code>
+                      <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                        {reqCount} reqs ·{" "}
+                        {evs.length > 0
+                          ? evs.map((e) => `${e.kind}@${e.offset_ms}ms`).join(" → ")
+                          : "no pod_events"}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
             </div>
-            <span className="ot-badge">
-              seed {record.seed} · state {record.state}
-            </span>
-          </section>
 
-          {/* Pod Orchestration Status (Old Pod vs Replacement Pods) */}
-          <section className="ot-card" aria-labelledby="pod-orch-heading">
-            <div className="ot-card-head">
-              <div>
-                <p className="ot-section-eyebrow">KUBERNETES POD LIFECYCLE EVIDENCE</p>
-                <h2 id="pod-orch-heading" className="ot-card-title">
-                  Pod Orchestration Status
-                </h2>
+            <div className="ot-cutover-pill">
+              <div>CUTOVER</div>
+              <div style={{ color: "var(--text-primary)", marginBlockStart: "2px" }}>
+                {clocks.deploymentDurationMs !== null
+                  ? formatMs(clocks.deploymentDurationMs)
+                  : "single pod"}
               </div>
-              <span className="ot-badge ot-badge-cyan">
-                {record.pod_events.length} POD EVENTS RECORDED
-              </span>
             </div>
 
-            <div className="ot-pod-grid">
-              <div className="ot-pod-card is-old">
-                <div className="ot-mode-option-head">
-                  <strong className="mono" style={{ fontSize: "12px" }}>
-                    Terminating / Old Pod(s)
-                  </strong>
-                  <span className="ot-badge ot-badge-warn">SHUTTING DOWN</span>
-                </div>
-                {podSummary.oldPods.length === 0 ? (
-                  <p className="ot-hint">No old_pod_uids recorded in rollout metadata.</p>
-                ) : (
-                  podSummary.oldPods.map((uid) => {
-                    const evs = record.pod_events.filter((e) => e.pod_uid === uid);
-                    const reqCount = record.requests.filter((r) => r.pod_uid === uid).length;
-                    return (
-                      <div key={uid} style={{ display: "grid", gap: "0.25rem" }}>
-                        <code className="ot-code-inline">{uid}</code>
-                        <span className="ot-hint" style={{ fontSize: "11.5px" }}>
-                          {reqCount} requests routed here ·{" "}
-                          {evs.length > 0
-                            ? evs
-                                .map((e) => `${e.kind}@${e.offset_ms}ms`)
-                                .join(" → ")
-                            : "no pod_events logged"}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
+            <div className="ot-replica-box">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span className="ot-label-upper">New ReplicaTarget</span>
+                <span className="ot-badge ot-badge-ok">Serving</span>
               </div>
-
-              <div className="ot-pod-card is-new">
-                <div className="ot-mode-option-head">
-                  <strong className="mono" style={{ fontSize: "12px" }}>
-                    Replacement / Other Pod(s)
-                  </strong>
-                  <span className="ot-badge ot-badge-ok">ACTIVE TARGET</span>
-                </div>
-                {podSummary.otherPods.length === 0 ? (
-                  <p className="ot-hint">
-                    Single-pod local sandbox run (traffic targets the draining pod directly).
-                  </p>
-                ) : (
-                  podSummary.otherPods.map((uid) => {
-                    const evs = record.pod_events.filter((e) => e.pod_uid === uid);
-                    const reqCount = record.requests.filter((r) => r.pod_uid === uid).length;
-                    return (
-                      <div key={uid} style={{ display: "grid", gap: "0.25rem" }}>
-                        <code className="ot-code-inline">{uid}</code>
-                        <span className="ot-hint" style={{ fontSize: "11.5px" }}>
-                          {reqCount} requests served ·{" "}
-                          {evs.length > 0
-                            ? evs.map((e) => `${e.kind}@${e.offset_ms}ms`).join(" → ")
-                            : "ready"}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+              {podSummary.otherPods.length === 0 ? (
+                <span className="ot-hint">
+                  Single-pod local sandbox run (traffic targets the draining pod directly).
+                </span>
+              ) : (
+                podSummary.otherPods.map((uid) => {
+                  const reqCount = record.requests.filter((r) => r.pod_uid === uid).length;
+                  const evs = record.pod_events.filter((e) => e.pod_uid === uid);
+                  return (
+                    <div key={uid} style={{ display: "grid", gap: "3px" }}>
+                      <code className="ot-code-inline" style={{ justifySelf: "start" }}>
+                        {uid}
+                      </code>
+                      <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                        {reqCount} reqs ·{" "}
+                        {evs.length > 0
+                          ? evs.map((e) => `${e.kind}@${e.offset_ms}ms`).join(" → ")
+                          : "ready"}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </section>
 
-          {/* Visual Multi-Lane Rollout & Request Gantt Timeline */}
-          <section className="ot-card" aria-labelledby="visual-timeline-heading">
+          {/* Lifecycle & Request Timeline Card */}
+          <section className="ot-card" aria-labelledby="timeline-heading">
             <div className="ot-card-head">
               <div>
-                <p className="ot-section-eyebrow">SYNCHRONIZED EXECUTION LANES</p>
-                <h2 id="visual-timeline-heading" className="ot-card-title">
-                  Rollout &amp; Request Timeline
+                <h2 id="timeline-heading" className="ot-card-title">
+                  Lifecycle &amp; Request Timeline
                 </h2>
                 <p className="ot-card-sub">
-                  Cyan = rollout window · Emerald = completed HTTP 200 · Crimson = dropped · Amber =
-                  unobserved timing
+                  {verdict.headline} — {verdict.detail}
                 </p>
               </div>
-              <span className="ot-badge">SPAN: {formatMs(metrics.maxTimelineMs)}</span>
+              <span className="ot-badge">Span {formatMs(metrics.maxTimelineMs)}</span>
             </div>
 
-            <div className="ot-timeline-viz">
+            <div className="ot-timeline-lanes">
               {record.rollout && (
                 <div className="ot-timeline-row">
-                  <span className="ot-timeline-label" style={{ color: "var(--cyan)" }}>
-                    ROLLOUT WINDOW
+                  <span className="ot-timeline-label" style={{ color: "var(--sky)" }}>
+                    Rollout Window
                   </span>
                   <div className="ot-timeline-track">
                     {clocks.patchAckMs !== null && clocks.guardrailCompleteMs !== null && (
                       <div
-                        className="ot-timeline-fill bar-rollout"
+                        className="ot-timeline-bar is-rollout"
                         style={{
                           insetInlineStart: `${(clocks.patchAckMs / metrics.maxTimelineMs) * 100}%`,
                           inlineSize: `${Math.max(
@@ -469,7 +474,7 @@ export default function RunDetailPanel({
                 </div>
               )}
 
-              {record.requests.slice(0, 24).map((req) => {
+              {record.requests.slice(0, 20).map((req) => {
                 const start = req.sent_offset_ms ?? req.offered_offset_ms;
                 const end = req.finished_offset_ms ?? start;
                 const dur = requestDurationMs(req);
@@ -478,19 +483,19 @@ export default function RunDetailPanel({
                   req.outcome === "unobserved"
                     ? 4
                     : Math.max(2, ((Math.max(end, start) - start) / metrics.maxTimelineMs) * 100);
-                const barClass =
+                const cls =
                   req.outcome === "completed"
-                    ? "bar-completed"
+                    ? "is-ok"
                     : req.outcome === "failed"
-                      ? "bar-failed"
-                      : "bar-unobserved";
+                      ? "is-fail"
+                      : "is-warn";
 
                 return (
                   <div className="ot-timeline-row" key={req.request_id}>
                     <span className="ot-timeline-label">{req.request_id}</span>
                     <div className="ot-timeline-track">
                       <div
-                        className={`ot-timeline-fill ${barClass}`}
+                        className={`ot-timeline-bar ${cls}`}
                         style={{
                           insetInlineStart: `${leftPct}%`,
                           inlineSize: `${Math.min(100 - leftPct, widthPct)}%`,
@@ -499,10 +504,10 @@ export default function RunDetailPanel({
                     </div>
                     <span className="ot-timeline-meta">
                       {req.outcome === "completed"
-                        ? `200 OK (${formatMs(dur)})`
+                        ? `200 (${formatMs(dur)})`
                         : req.outcome === "failed"
-                          ? `FAIL (${req.error_kind ?? req.http_status ?? "err"})`
-                          : "UNOBSERVED"}
+                          ? `${req.error_kind ?? req.http_status ?? "failed"}`
+                          : "unobserved"}
                     </span>
                   </div>
                 );
@@ -510,132 +515,188 @@ export default function RunDetailPanel({
             </div>
           </section>
 
-          {/* Interactive In-Flight Request Glyph Stream (Stitch Screen 2) */}
-          <section className="ot-card" aria-labelledby="glyph-stream-heading">
+          {/* Cutover Request Matrix + Bottom 2-Column Inspector & Trace Stream (Stitch Screen 2) */}
+          <section className="ot-card" aria-labelledby="matrix-heading">
             <div className="ot-card-head">
               <div>
-                <p className="ot-section-eyebrow">PER-REQUEST DIAGNOSTIC STREAM</p>
-                <h2 id="glyph-stream-heading" className="ot-card-title">
-                  In-Flight Request Status Glyphs (Click Any Tile to Inspect)
+                <h2 id="matrix-heading" className="ot-card-title">
+                  Cutover Request Matrix
                 </h2>
+                <p className="ot-card-sub">
+                  Select any request cell to inspect its exact timestamps, pod target, and failure
+                  context below.
+                </p>
               </div>
-              <span className="ot-badge">
-                {record.requests.length} REQUESTS · CLICK FOR EXACT TIMESTAMPS
-              </span>
-            </div>
 
-            {record.requests.length === 0 ? (
-              <p className="ot-hint">No requests recorded in this run.</p>
-            ) : (
-              <>
-                <div className="ot-glyph-grid" role="group" aria-label="Request status glyphs">
-                  {record.requests.map((req) => {
-                    const tone =
-                      req.outcome === "completed"
-                        ? "ok"
-                        : req.outcome === "failed"
-                          ? "fail"
-                          : "warn";
-                    const label =
-                      req.outcome === "completed"
-                        ? String(req.http_status ?? 200)
-                        : req.outcome === "failed"
-                          ? req.http_status
-                            ? `! ${req.http_status}`
-                            : "! RST"
-                          : "UNOBS";
-                    return (
-                      <button
-                        key={req.request_id}
-                        type="button"
-                        className={`ot-glyph-tile tone-${tone}`}
-                        aria-pressed={selectedReqId === req.request_id}
-                        onClick={() => setSelectedReqId(req.request_id)}
-                      >
-                        <span>{label}</span>
-                        <span className="ot-glyph-sub">{req.request_id}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {inspectedRequest && (
-                  <div className="ot-inspector-box" aria-live="polite">
-                    <div className="ot-mode-option-head">
-                      <strong className="mono" style={{ fontSize: "12.5px", color: "var(--cyan)" }}>
-                        REQUEST INSPECTOR :: {inspectedRequest.request_id}
-                      </strong>
-                      <span
-                        className={`ot-badge ${
-                          inspectedRequest.outcome === "completed"
-                            ? "ot-badge-ok"
-                            : inspectedRequest.outcome === "failed"
-                              ? "ot-badge-fail"
-                              : "ot-badge-warn"
-                        }`}
-                      >
-                        {inspectedRequest.outcome.toUpperCase()}
-                      </span>
-                    </div>
-                    <dl className="ot-kv-list">
-                      <dt>HTTP Status</dt>
-                      <dd>{inspectedRequest.http_status ?? "none observed"}</dd>
-                      <dt>Error Kind</dt>
-                      <dd>{inspectedRequest.error_kind ?? "none"}</dd>
-                      <dt>Offered / Planned</dt>
-                      <dd>
-                        +{inspectedRequest.offered_offset_ms} ms (planned{" "}
-                        {inspectedRequest.planned_duration_ms} ms)
-                      </dd>
-                      <dt>Sent → Finished</dt>
-                      <dd>
-                        {inspectedRequest.sent_offset_ms ?? "unobserved"} ms &rarr;{" "}
-                        {inspectedRequest.finished_offset_ms ?? "unobserved"} ms (dur{" "}
-                        {formatMs(requestDurationMs(inspectedRequest))})
-                      </dd>
-                      <dt>Served By Pod</dt>
-                      <dd>{inspectedRequest.pod_uid ?? "unobserved"}</dd>
-                    </dl>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-
-          {/* Progressive Disclosures for Full Engineering Data */}
-          <details className="ot-disclosure">
-            <summary>
-              Detailed Request Table ({record.requests.length} requests — filter by saved / dropped)
-            </summary>
-            <div className="ot-disclosure-body">
-              <div className="ot-filter-group">
+              <div className="ot-segmented" role="group" aria-label="Filter request matrix">
                 {(["all", "completed", "failed", "unobserved"] as OutcomeFilter[]).map((f) => (
                   <button
                     key={f}
                     type="button"
-                    className="ot-btn"
-                    aria-pressed={outcomeFilter === f}
-                    onClick={() => setOutcomeFilter(f)}
+                    className="ot-seg-btn"
+                    aria-pressed={matrixFilter === f}
+                    onClick={() => setMatrixFilter(f)}
                   >
                     {f === "all"
                       ? `All (${metrics.scheduled})`
                       : f === "completed"
-                        ? `Saved (${metrics.completed})`
+                        ? `OK (${metrics.completed})`
                         : f === "failed"
-                          ? `Dropped (${metrics.failed})`
-                          : `Unobserved (${metrics.unobserved})`}
+                          ? `Errors (${metrics.failed})`
+                          : `Unobs (${metrics.unobserved})`}
                   </button>
                 ))}
-                <label className="visually-hidden" htmlFor="req-search">
-                  Filter requests
+              </div>
+            </div>
+
+            {filteredRequests.length === 0 ? (
+              <p className="ot-hint">No requests match this outcome filter.</p>
+            ) : (
+              <div className="ot-matrix-grid" role="group" aria-label="Request outcome cells">
+                {filteredRequests.map((req) => {
+                  const tone =
+                    req.outcome === "completed"
+                      ? "ok"
+                      : req.outcome === "failed"
+                        ? "fail"
+                        : "warn";
+                  const glyph =
+                    req.outcome === "completed"
+                      ? `✓ ${req.http_status ?? 200}`
+                      : req.outcome === "failed"
+                        ? `✕ ${req.http_status ?? "RST"}`
+                        : "? UNOBS";
+                  return (
+                    <button
+                      key={req.request_id}
+                      type="button"
+                      className={`ot-matrix-cell tone-${tone}`}
+                      aria-pressed={selectedReqId === req.request_id}
+                      onClick={() => setSelectedReqId(req.request_id)}
+                    >
+                      <span>{glyph}</span>
+                      <span className="ot-matrix-sub">{req.request_id}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Bottom Split: Request Inspector (Left) + Event Trace Stream (Right) */}
+          <div className="ot-two-col">
+            <section className="ot-card" aria-labelledby="inspector-heading">
+              <div className="ot-card-head">
+                <h2 id="inspector-heading" className="ot-card-title">
+                  Request Inspector
+                </h2>
+                {inspectedRequest && (
+                  <span
+                    className={`ot-badge ${
+                      inspectedRequest.outcome === "completed"
+                        ? "ot-badge-ok"
+                        : inspectedRequest.outcome === "failed"
+                          ? "ot-badge-fail"
+                          : "ot-badge-warn"
+                    }`}
+                  >
+                    {inspectedRequest.outcome.toUpperCase()}
+                  </span>
+                )}
+              </div>
+
+              {inspectedRequest ? (
+                <>
+                  <dl className="ot-kv-list">
+                    <dt>Request ID</dt>
+                    <dd>{inspectedRequest.request_id}</dd>
+                    <dt>HTTP Status</dt>
+                    <dd>{inspectedRequest.http_status ?? "none observed"}</dd>
+                    <dt>Error Kind</dt>
+                    <dd>{inspectedRequest.error_kind ?? "none"}</dd>
+                    <dt>Offered / Planned</dt>
+                    <dd>
+                      +{inspectedRequest.offered_offset_ms}ms (planned{" "}
+                      {inspectedRequest.planned_duration_ms}ms)
+                    </dd>
+                    <dt>Sent &rarr; Finished</dt>
+                    <dd>
+                      {inspectedRequest.sent_offset_ms ?? "unobserved"}ms &rarr;{" "}
+                      {inspectedRequest.finished_offset_ms ?? "unobserved"}ms (
+                      {formatMs(requestDurationMs(inspectedRequest))})
+                    </dd>
+                    <dt>Served By Pod</dt>
+                    <dd>{inspectedRequest.pod_uid ?? "unobserved"}</dd>
+                  </dl>
+                  {modeInfo && (
+                    <div className="ot-banner" style={{ fontSize: "12px" }}>
+                      <span>
+                        <strong>Strategy context ({record.assignment.assigned_mode}):</strong>{" "}
+                        {modeInfo.plainEnglish}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="ot-hint">Select any request tile above to inspect it.</p>
+              )}
+            </section>
+
+            <section className="ot-card" aria-labelledby="trace-stream-heading">
+              <div className="ot-card-head">
+                <h2 id="trace-stream-heading" className="ot-card-title">
+                  Pod &amp; Request Trace Stream
+                </h2>
+                <span className="ot-badge">{timeline.length} events</span>
+              </div>
+
+              <div className="ot-trace-stream" tabIndex={0} role="region" aria-label="Event trace">
+                {timeline.map((ev) => (
+                  <div className="ot-trace-line" key={ev.id}>
+                    <span style={{ color: "var(--text-muted)" }}>
+                      {ev.offsetMs === null ? "unobs" : `T+${ev.offsetMs}ms`}
+                    </span>
+                    <span
+                      style={{
+                        color:
+                          ev.tone === "ok"
+                            ? "var(--emerald)"
+                            : ev.tone === "fail"
+                              ? "var(--rose)"
+                              : ev.tone === "warn"
+                                ? "var(--amber)"
+                                : "var(--sky)",
+                      }}
+                    >
+                      [{ev.badge}]
+                    </span>
+                    <span style={{ color: "var(--text-primary)", overflowWrap: "anywhere" }}>
+                      {ev.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* Collapsible Deep Tables & Raw JSON */}
+          <details className="ot-disclosure">
+            <summary>
+              Full Per-Request Table ({record.requests.length} rows) &amp; Search
+            </summary>
+            <div className="ot-disclosure-body">
+              <div className="ot-page-actions">
+                <label className="visually-hidden" htmlFor="req-table-search">
+                  Search request table
                 </label>
                 <input
-                  id="req-search"
+                  id="req-table-search"
                   type="search"
                   className="ot-input"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search ID / error / pod..."
+                  placeholder="Search ID, error kind, pod UID..."
+                  style={{ inlineSize: "240px" }}
                 />
               </div>
 
@@ -675,11 +736,7 @@ export default function RunDetailPanel({
                                   : "ot-badge-warn"
                             }`}
                           >
-                            {req.outcome === "completed"
-                              ? "SAVED"
-                              : req.outcome === "failed"
-                                ? "DROPPED"
-                                : "UNOBS"}
+                            {req.outcome}
                           </span>
                         </td>
                         <td className="mono" style={colLabel("HTTP")}>
@@ -714,105 +771,49 @@ export default function RunDetailPanel({
 
           <details className="ot-disclosure">
             <summary>
-              Technical Clocks, Latency Percentiles &amp; Frozen HTTP/1.1 Settings (p50:{" "}
-              {formatMs(metrics.latency.medianMs)} · p95: {formatMs(metrics.latency.p95Ms)})
+              Dual Rollout Clocks, Latency Percentiles &amp; Frozen HTTP/1.1 Settings (p50{" "}
+              {formatMs(metrics.latency.medianMs)} · p95 {formatMs(metrics.latency.p95Ms)})
             </summary>
             <div className="ot-disclosure-body">
               <div className="ot-two-col">
-                <div className="ot-card ot-card-surface1">
-                  <h3 className="ot-card-title">Assignment &amp; Applied Mode</h3>
-                  <dl className="ot-kv-list">
-                    <dt>Identity</dt>
-                    <dd>{record.assignment.identity}</dd>
-                    <dt>Assigned Mode</dt>
-                    <dd>{record.assignment.assigned_mode}</dd>
-                    <dt>Applied Mode(s)</dt>
-                    <dd>
-                      {metrics.appliedModes.length > 0
-                        ? metrics.appliedModes.join(", ")
-                        : "none logged"}
-                    </dd>
-                    <dt>Seed</dt>
-                    <dd>{record.seed}</dd>
-                    <dt>Exclusions</dt>
-                    <dd>{record.exclusions.length > 0 ? record.exclusions.join(", ") : "none"}</dd>
-                    <dt>Latency min / max</dt>
-                    <dd>
-                      {formatMs(metrics.latency.minMs)} / {formatMs(metrics.latency.maxMs)}
-                    </dd>
-                  </dl>
-                </div>
+                <dl className="ot-kv-list">
+                  <dt>Identity</dt>
+                  <dd>{record.assignment.identity}</dd>
+                  <dt>Assigned Mode</dt>
+                  <dd>{record.assignment.assigned_mode}</dd>
+                  <dt>Applied Mode(s)</dt>
+                  <dd>
+                    {metrics.appliedModes.length > 0 ? metrics.appliedModes.join(", ") : "none"}
+                  </dd>
+                  <dt>Seed</dt>
+                  <dd>{record.seed}</dd>
+                  <dt>Exclusions</dt>
+                  <dd>{record.exclusions.length > 0 ? record.exclusions.join(", ") : "none"}</dd>
+                </dl>
 
-                <div className="ot-card ot-card-surface1">
-                  <h3 className="ot-card-title">Dual Rollout Clocks &amp; HTTP/1.1 Settings</h3>
-                  <dl className="ot-kv-list">
-                    <dt>Patch Ack</dt>
-                    <dd>{formatMs(clocks.patchAckMs)}</dd>
-                    <dt>Deployment Complete</dt>
-                    <dd>{formatMs(clocks.deploymentDurationMs)}</dd>
-                    <dt>Guardrail Complete</dt>
-                    <dd>{formatMs(clocks.guardrailDurationMs)}</dd>
-                    <dt>HTTP Version</dt>
-                    <dd>HTTP/{record.client_settings.http_version}</dd>
-                    <dt>Concurrency / Max Conns</dt>
-                    <dd>
-                      {record.client_settings.concurrency} /{" "}
-                      {record.client_settings.max_connections}
-                    </dd>
-                    <dt>Keep-Alive / Timeout</dt>
-                    <dd>
-                      {record.client_settings.max_keepalive_connections} /{" "}
-                      {formatMs(record.client_settings.timeout_ms)}
-                    </dd>
-                  </dl>
-                </div>
+                <dl className="ot-kv-list">
+                  <dt>Patch Ack</dt>
+                  <dd>{formatMs(clocks.patchAckMs)}</dd>
+                  <dt>Deployment Complete</dt>
+                  <dd>{formatMs(clocks.deploymentDurationMs)}</dd>
+                  <dt>Guardrail Complete</dt>
+                  <dd>{formatMs(clocks.guardrailDurationMs)}</dd>
+                  <dt>Concurrency / Max Conns</dt>
+                  <dd>
+                    {record.client_settings.concurrency} / {record.client_settings.max_connections}
+                  </dd>
+                  <dt>Keep-Alive / Timeout</dt>
+                  <dd>
+                    {record.client_settings.max_keepalive_connections} /{" "}
+                    {formatMs(record.client_settings.timeout_ms)}
+                  </dd>
+                </dl>
               </div>
             </div>
           </details>
 
           <details className="ot-disclosure">
-            <summary>
-              Chronological Pod Lifecycle &amp; Request Event Log ({timeline.length} events)
-            </summary>
-            <div className="ot-disclosure-body">
-              <div
-                className="ot-table-wrapper"
-                tabIndex={0}
-                role="region"
-                aria-label="Merged timeline"
-              >
-                <table className="ot-table">
-                  <thead>
-                    <tr>
-                      <th scope="col" className="num">
-                        Offset
-                      </th>
-                      <th scope="col">Type</th>
-                      <th scope="col">Event Detail</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {timeline.map((ev) => (
-                      <tr key={ev.id}>
-                        <td className="num" style={colLabel("Offset")}>
-                          {ev.offsetMs === null ? "unobserved" : `${ev.offsetMs} ms`}
-                        </td>
-                        <td style={colLabel("Type")}>
-                          <span className={`ot-badge ot-badge-${ev.tone}`}>{ev.badge}</span>
-                        </td>
-                        <td className="mono" style={colLabel("Event Detail")}>
-                          {ev.detail}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </details>
-
-          <details className="ot-disclosure">
-            <summary>Raw RunRecord v1 JSON Terminal (Schema v{record.schema_version})</summary>
+            <summary>Raw RunRecord v1 JSON (Schema v{record.schema_version})</summary>
             <div className="ot-disclosure-body">
               <pre className="ot-terminal">{JSON.stringify(record, null, 2)}</pre>
             </div>
