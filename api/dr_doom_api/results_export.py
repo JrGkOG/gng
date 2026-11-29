@@ -113,6 +113,13 @@ def build_results(roots: list[Path], decisions: list[dict], *, empty: dict[str, 
     if not isinstance(decisions, list):
         raise ValueError("decisions must be a list of records, each with an experiment_id")
     campaigns = [read_campaign(root) for root in roots]
+    names = [c.environment for c in campaigns] + list(empty or {})
+    duplicates = sorted({n for n in names if names.count(n) > 1})
+    if duplicates:
+        raise ValueError(
+            f"environment {', '.join(map(repr, duplicates))} appears more than once; the results page shows "
+            "one row per environment, so export the scored campaign by itself (leave the pilot out)"
+        )
     protocols = {c.protocol for c in campaigns}
     if len(protocols) != 1:
         raise ValueError(f"campaigns use different protocols: {sorted(protocols)}")

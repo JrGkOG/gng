@@ -105,10 +105,20 @@ def test_pilot_and_scored_campaigns_in_one_environment_keep_their_own_decisions(
             experiment_id=experiment_id))
         roots.append(campaign(tmp_path / name, [completed(f"{name}-1", "sleep_then_drain")]))
 
-    results = build_results(roots, [record(2451, environment="Development")])
-    pilot, scored = results["environments"]
-    assert pilot["decision"]["selected_mode"] is None  # the scored decision never lands on the pilot
-    assert scored["decision"]["selected_mode"] == "sleep_then_drain"
+    pilot, scored = roots
+    decision = [record(2451, environment="Development")]
 
+    # Exported alone, the scored campaign gets its own decision.
+    [env] = build_results([scored], decision)["environments"]
+    assert env["decision"]["selected_mode"] == "sleep_then_drain"
+    # The scored decision can never land on the pilot, which has a different experiment ID.
     with pytest.raises(ValueError, match="match no campaign"):
-        build_results(roots[:1], [record(2451, environment="Development")])
+        build_results([pilot], decision)
+    # Both together would give two "Development" rows the UI can't tell apart.
+    with pytest.raises(ValueError, match="export the scored campaign by itself"):
+        build_results([pilot, scored], decision)
+
+
+def test_an_empty_entry_may_not_collide_with_a_campaign(root):
+    with pytest.raises(ValueError, match="appears more than once"):
+        build_results([root], [], empty={"lab-short": "short_api"})
