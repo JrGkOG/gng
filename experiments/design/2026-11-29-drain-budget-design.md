@@ -26,17 +26,19 @@ Each terminating pod logs the budget it applied on its `shutdown_mode_applied` l
 
 ## Decision rule (recorded before scoring)
 
-`BudgetRules` must hold the maximum acceptable reliability loss, the floor per arm and the stop time before any scored run. Without them, `analyse` returns `inconclusive / rules_not_recorded`.
+`BudgetRules` must hold the maximum acceptable reliability loss, the minimum handoff improvement, the floor per arm and the stop time before any scored run. Without them, `analyse` returns `inconclusive / rules_not_recorded`.
 
 - Report the reliability difference (10 s minus 25 s) with a 95% Newcombe hybrid score interval built from Wilson intervals, and the median handoff time per arm. Unlike the normal approximation, it doesn't collapse to [0, 0] when every run succeeds: with 50 successes in each arm it can't rule out a 5-point loss, so the result is `keep_25s`.
 - Below the floor in either arm: `inconclusive`.
-- The whole interval at or above `-max_reliability_loss`: `promote_10s`.
-- Otherwise: `keep_25s`.
+- A counted run without a measured handoff: `inconclusive / handoff_missing`.
+- Lower end of the interval below `-max_reliability_loss`: `keep_25s / loss_may_exceed_limit`.
+- Median handoff for 10 s not at least `min_handoff_improvement_ms` faster than for 25 s (including a slower 10 s): `keep_25s / handoff_not_improved`.
+- Otherwise: `promote_10s / faster_within_loss_limit`. The point of 10 s is a faster handoff, so reliability alone never promotes it.
 - Native Flagsmith results stay `unverified` until they are checked in the dashboard.
 
 ## Still open (needs the live lab, after #38)
 
-1. Team decision on `BudgetRules` (proposal: 5-point maximum loss, 50 per arm, stop time agreed on the board).
+1. Team decision on `BudgetRules` (proposal: 5-point maximum loss, at least 5 s faster median handoff, 50 per arm, stop time agreed on the board). Note that 50 all-successful runs per arm can't rule out a 5-point loss; about 120 per arm can.
 2. Configure the `shutdown_drain_seconds` experiment in `lab-long` and check it with `check_budget_environment`.
 3. One pilot identity from 3901+ showing native exposure and an eligible `zero_dropped_requests` event, kept out of the scored results.
 4. Wire `applied_budgets` into the runner's log collection (`runner/sample_service.py` currently keeps the mode but drops `drain_timeout_seconds`), then run both budgets once on kind to confirm each pod applies its assigned value, and that a request in flight at the logged SIGTERM time has more than 10 s and at most 25 s left.

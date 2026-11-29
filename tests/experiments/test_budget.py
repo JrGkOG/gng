@@ -105,13 +105,15 @@ def test_assigned_budget_must_match_the_budget_each_pod_applied(rows, assigned, 
     assert budget_exclusion(assigned, applied_budgets(rows, frozenset({"old"}))) == expected
 
 
-def runs(budget, reliable, unreliable, excluded=0, handoff=20_000):
+def runs(budget, reliable, unreliable, excluded=0, handoff=None):
+    handoff = handoff if handoff is not None else (20_000 if budget == 25 else 12_000)
     return ([BudgetRun(f"{budget}-r{i}", budget, None, True, handoff) for i in range(reliable)]
             + [BudgetRun(f"{budget}-u{i}", budget, None, False, handoff) for i in range(unreliable)]
             + [BudgetRun(f"{budget}-x{i}", budget, "budget_mismatch", True, handoff) for i in range(excluded)])
 
 
-RULES = BudgetRules(max_reliability_loss=0.05, floor_per_arm=50, stop_at_utc="2026-11-30T09:00Z")
+RULES = BudgetRules(max_reliability_loss=0.05, min_handoff_improvement_ms=5_000, floor_per_arm=50,
+                    stop_at_utc="2026-11-30T09:00Z")
 
 
 def test_without_recorded_rules_nothing_is_promoted():
@@ -130,6 +132,26 @@ def test_handoff_times_are_reported_per_arm():
     result = analyse(runs(25, 60, 0) + runs(10, 60, 0, handoff=9_000), RULES)
     assert result["arms"]["10s"]["median_handoff_ms"] == 9_000
     assert result["arms"]["25s"]["median_handoff_ms"] == 20_000
+    assert result["handoff_improvement_ms"] == 11_000
+
+
+def test_a_slower_treatment_is_never_promoted():
+    # Karthik's case: 120/120 reliable per arm, but 10 s hands off slower (20 s vs 12 s).
+    result = analyse(runs(25, 120, 0, handoff=12_000) + runs(10, 120, 0, handoff=20_000), RULES)
+    assert result["handoff_improvement_ms"] == -8_000
+    assert (result["verdict"], result["reason"]) == ("keep_25s", "handoff_not_improved")
+
+
+def test_an_improvement_below_the_registered_amount_keeps_25_seconds():
+    result = analyse(runs(25, 120, 0, handoff=20_000) + runs(10, 120, 0, handoff=16_000), RULES)
+    assert (result["verdict"], result["reason"]) == ("keep_25s", "handoff_not_improved")
+
+
+def test_missing_handoff_data_is_inconclusive():
+    missing = [BudgetRun(f"10-m{i}", 10, None, True, None) for i in range(5)]
+    result = analyse(runs(25, 120, 0) + runs(10, 120, 0) + missing, RULES)
+    assert result["arms"]["10s"]["handoff_samples"] == 120 and result["arms"]["10s"]["valid"] == 125
+    assert (result["verdict"], result["reason"]) == ("inconclusive", "handoff_missing")
 
 
 def test_a_loss_that_may_exceed_the_limit_keeps_25_seconds():
@@ -157,7 +179,7 @@ def test_fifty_all_successful_runs_per_arm_cannot_rule_out_a_5_point_loss():
 def test_enough_all_successful_runs_can_rule_it_out():
     result = analyse(runs(25, 120, 0) + runs(10, 120, 0), RULES)
     assert result["reliability_difference_95"][0] >= -0.05
-    assert result["verdict"] == "promote_10s"
+    assert (result["verdict"], result["reason"]) == ("promote_10s", "faster_within_loss_limit")
 
 
 def test_native_results_stay_unverified():
@@ -165,9 +187,10 @@ def test_native_results_stay_unverified():
 
 
 @pytest.mark.parametrize("kwargs", [
-    dict(max_reliability_loss=0, floor_per_arm=50, stop_at_utc="x"),
-    dict(max_reliability_loss=0.05, floor_per_arm=0, stop_at_utc="x"),
-    dict(max_reliability_loss=0.05, floor_per_arm=50, stop_at_utc=""),
+    dict(max_reliability_loss=0, min_handoff_improvement_ms=5_000, floor_per_arm=50, stop_at_utc="x"),
+    dict(max_reliability_loss=0.05, min_handoff_improvement_ms=0, floor_per_arm=50, stop_at_utc="x"),
+    dict(max_reliability_loss=0.05, min_handoff_improvement_ms=5_000, floor_per_arm=0, stop_at_utc="x"),
+    dict(max_reliability_loss=0.05, min_handoff_improvement_ms=5_000, floor_per_arm=50, stop_at_utc=""),
 ])
 def test_rules_must_be_complete(kwargs):
     with pytest.raises(ValueError):

@@ -36,12 +36,15 @@ Z_95 = 1.96
 class BudgetRules:
     """Pre-registered before scoring. Changing any value needs a new protocol ID."""
     max_reliability_loss: float  # e.g. 0.05 = treatment may lose at most 5 points of reliability
-    floor_per_arm: int
+    min_handoff_improvement_ms: int  # 10 s must cut the median handoff by at least this much
+    floor_per_arm: int  # valid runs per arm, each with a measured handoff
     stop_at_utc: str  # stop at the floor per arm or at this time, whichever comes first
 
     def __post_init__(self) -> None:
         if not 0 < self.max_reliability_loss < 1:
             raise ValueError("max_reliability_loss must be between 0 and 1")
+        if type(self.min_handoff_improvement_ms) is not int or self.min_handoff_improvement_ms < 1:
+            raise ValueError("min_handoff_improvement_ms must be a positive number of milliseconds")
         if self.floor_per_arm < 1:
             raise ValueError("floor_per_arm must be at least 1")
         if not self.stop_at_utc:
@@ -195,6 +198,7 @@ def _arm(runs: list[BudgetRun]) -> dict:
     times = [r.handoff_ms for r in valid if r.handoff_ms is not None]
     return {
         "valid": len(valid),
+        "handoff_samples": len(times),
         "reliable": sum(r.reliable for r in valid),
         "reliability": (sum(r.reliable for r in valid) / len(valid)) if valid else None,
         "median_handoff_ms": median(times) if times else None,
@@ -204,8 +208,10 @@ def _arm(runs: list[BudgetRun]) -> dict:
 def analyse(runs: Iterable[BudgetRun], rules: BudgetRules | None) -> dict:
     """Reliability difference (treatment minus control) with a 95% interval, and handoff times.
 
-    Recommends the 10 s budget only when rules were recorded, both arms reached the floor, and the
-    whole interval sits above the allowed loss. Otherwise the result stays inconclusive.
+    Recommends the 10 s budget only when rules were recorded, both arms reached the floor with a
+    measured handoff for every counted run, the whole reliability interval sits above the allowed
+    loss, and the median handoff improved by at least the pre-registered amount. Otherwise it keeps
+    25 s or stays inconclusive.
     """
     runs = list(runs)
     arms = {s: _arm([r for r in runs if r.assigned_seconds == s]) for s in BUDGETS}
@@ -220,20 +226,29 @@ def analyse(runs: Iterable[BudgetRun], rules: BudgetRules | None) -> dict:
         difference, interval = newcombe_difference(
             treatment["reliable"], treatment["valid"], control["reliable"], control["valid"])
 
+    improvement = None
+    if control["median_handoff_ms"] is not None and treatment["median_handoff_ms"] is not None:
+        improvement = control["median_handoff_ms"] - treatment["median_handoff_ms"]
+
     if rules is None:
         verdict, reason = "inconclusive", "rules_not_recorded"
     elif min(control["valid"], treatment["valid"]) < rules.floor_per_arm:
         verdict, reason = "inconclusive", "below_floor"
-    elif interval[0] >= -rules.max_reliability_loss:
-        verdict, reason = "promote_10s", "loss_within_limit"
-    else:
+    elif any(arm["handoff_samples"] < arm["valid"] for arm in (control, treatment)):
+        verdict, reason = "inconclusive", "handoff_missing"
+    elif interval[0] < -rules.max_reliability_loss:
         verdict, reason = "keep_25s", "loss_may_exceed_limit"
+    elif improvement < rules.min_handoff_improvement_ms:
+        verdict, reason = "keep_25s", "handoff_not_improved"
+    else:
+        verdict, reason = "promote_10s", "faster_within_loss_limit"
     return {
         "protocol": PROTOCOL_BUDGET,
         "arms": {f"{s}s": arm for s, arm in arms.items()},
         "exclusions": dict(sorted(exclusions.items())),
         "reliability_difference": difference,
         "reliability_difference_95": interval,
+        "handoff_improvement_ms": improvement,
         "verdict": verdict,
         "reason": reason,
         "native": {"status": "unverified"},
