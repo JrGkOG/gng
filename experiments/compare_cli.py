@@ -190,7 +190,7 @@ def _run(args: argparse.Namespace) -> int:
     from runner.kind_service import load_sample_image, local_kind_config
     from runner.lab_policy import LabPolicy
 
-    frozen = frozen_profile(args.protocol, TrafficProfile(args.profile))
+    frozen = frozen_profile(args.protocol, TrafficProfile(args.profile), environment=args.environment)
     if args.environment != frozen.environment:
         raise Refused(f"{frozen.profile.value} runs need environment {frozen.environment!r}, "
                       f"not {args.environment!r}")

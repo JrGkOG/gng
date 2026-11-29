@@ -21,7 +21,8 @@ Flagsmith assigns every arm. The command never chooses or forces a mode. Before 
 (exit 2) unless:
 - the context is a registered local kind cluster;
 - the server key (environment or git-ignored `.env`) belongs to the named environment, `lab-short` for
-  short_api or `lab-long` for long_requests;
+  short_api or `lab-long` for long_requests. With `c06-v1-fallback` and `short_api`,
+  `--environment Development` selects the explicit demo binding and requires a Development key;
 - `shutdown_mode` has an active experiment with control `prestop_sleep` and variants
   `sleep_then_drain` / `drain_then_exit` at equal-thirds allocation;
 - sleep is 12 and drain is 25;

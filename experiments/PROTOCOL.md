@@ -72,15 +72,20 @@ The board handoff retains the three equal-third arms for `short_api` in `lab-sho
 (control, 33.34%), `sleep_then_drain`, and `drain_then_exit`. The floor is 50 valid runs per arm.
 Reserve seeds 1001–1300 in order. Keep pilot identities and seeds out of the scored experiment data.
 
+The demo can bind this fallback to `Development` by explicitly passing
+`--environment Development`. The key must resolve to that environment. Keep the pilot and the
+scored campaign in separate native Flagsmith experiments, with distinct identities and separate
+campaign directories. Record both experiment IDs before comparing results.
+
 Proposed stopping rule: stop starting runs once all arms meet the floor, the agreed cutoff is reached,
 or unused seeds are exhausted, whichever happens first. If any arm is below the floor at the stop,
 record insufficient evidence and keep control. Do not use lift or win probability to decide when to stop.
 
-Before scoring, record the cutoff in IST and confirm the traffic path in #48. The fixed controls above
-specify an in-cluster client. The current Compare command uses a host HTTP client forwarded to a relay
-pod that connects to the real ClusterIP. Confirm and record the relay path as a fallback-specific
-control, or use an in-cluster client that matches the fixed controls. Validate native exposure and
-conversion with a pilot kept outside scored results before starting the scored batch.
+For the Development fallback, every arm uses Compare's host HTTP client forwarded to a relay pod
+that connects to the real ClusterIP Service. Keep the same relay, request profile, and disabled
+keep-alive pool across the batch. The original `c06-v1` retains its in-cluster client requirement.
+Record the cutoff in IST in #48 before running scored traffic. Verify native exposure and conversion
+with the separate pilot experiment before launching the scored experiment.
 
 ## 4. Outcome, exclusions and data quality
 

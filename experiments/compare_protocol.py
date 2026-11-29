@@ -4,13 +4,14 @@ Nothing here may change on the basis of observed arm results. A change needs a n
 """
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from runner.profiles import ClientSettings, TrafficProfile
 from runner.workload import WorkloadPlan, plan_workload
 
 PROTOCOL_V1 = "c06-v1"
 PROTOCOL_FALLBACK = "c06-v1-fallback"  # C13: short_api only, three arms, floor per arm
+DEMO_ENVIRONMENT = "Development"
 PROTOCOLS = frozenset({PROTOCOL_V1, PROTOCOL_FALLBACK})
 
 CONTROL = "prestop_sleep"
@@ -44,13 +45,18 @@ _PROFILES = {
 }
 
 
-def frozen_profile(protocol: str, profile: TrafficProfile) -> FrozenProfile:
+def frozen_profile(
+    protocol: str, profile: TrafficProfile, *, environment: str | None = None,
+) -> FrozenProfile:
     if protocol not in PROTOCOLS:
         raise ValueError(f"unknown protocol {protocol!r}; expected one of {sorted(PROTOCOLS)}")
     profile = TrafficProfile(profile)
     if protocol == PROTOCOL_FALLBACK and profile is not TrafficProfile.SHORT_API:
         raise ValueError("the c06-v1-fallback protocol runs short_api only")
-    return _PROFILES[profile]
+    frozen = _PROFILES[profile]
+    if protocol == PROTOCOL_FALLBACK and environment == DEMO_ENVIRONMENT:
+        return replace(frozen, environment=DEMO_ENVIRONMENT)
+    return frozen
 
 
 def allocate_seeds(frozen: FrozenProfile, used: Iterable[int], count: int) -> tuple[int, ...]:

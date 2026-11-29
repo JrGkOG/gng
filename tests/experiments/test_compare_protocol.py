@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from experiments.compare_protocol import allocate_seeds, frozen_profile, plan_runs
@@ -64,3 +66,11 @@ def test_plan_runs_uses_seed_and_window():
         assert len(plan.requests) == 80
         assert 1_750 <= plan.rollout_offset_ms <= 2_250
         assert client == frozen.client
+
+
+def test_development_is_an_explicit_binding_for_short_api_fallback():
+    profile = TrafficProfile.SHORT_API
+    lab = frozen_profile("c06-v1-fallback", profile)
+    demo = frozen_profile("c06-v1-fallback", profile, environment="Development")
+    assert demo == replace(lab, environment="Development")
+    assert frozen_profile("c06-v1", profile, environment="Development").environment == "lab-short"
