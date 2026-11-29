@@ -39,4 +39,4 @@ Each terminating pod logs the budget it applied on its `shutdown_mode_applied` l
 1. Team decision on `BudgetRules` (proposal: 5-point maximum loss, 50 per arm, stop time agreed on the board).
 2. Configure the `shutdown_drain_seconds` experiment in `lab-long` and check it with `check_budget_environment`.
 3. One pilot identity from 3901+ showing native exposure and an eligible `zero_dropped_requests` event, kept out of the scored results.
-4. Wire `applied_budgets` into the runner's log collection (`runner/sample_service.py` currently keeps the mode but drops `drain_timeout_seconds`), then run both budgets once on kind to confirm each pod applies its assigned value.
+4. Wire `applied_budgets` into the runner's log collection (`runner/sample_service.py` currently keeps the mode but drops `drain_timeout_seconds`), then run both budgets once on kind to confirm each pod applies its assigned value, and that a request in flight at the logged SIGTERM time has more than 10 s and at most 25 s left.
