@@ -2,15 +2,20 @@ import { useEffect, useId, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import {
   MODE_GUIDE,
+  SYNTHETIC_LOAD_PRESETS,
   describeRunVerdict,
+  formatPct,
   triggerCompareAll,
   triggerSandboxRun,
+  triggerSimulateBatch,
   updateManualFlags,
   type DevHealth,
   type Fetched,
   type ManualFlagState,
+  type ManualFlagUpdate,
   type ProfileName,
   type RunRecord,
+  type SandboxBatchResponse,
   type SandboxComparisonRow,
   type ShutdownModeName,
 } from "../api";
@@ -30,6 +35,8 @@ const MODE_ORDER: ShutdownModeName[] = [
   "drain_then_exit",
   "sleep_then_drain",
 ];
+
+const BATCH_SIZE_OPTIONS = [3, 6, 9, 12, 15] as const;
 
 function supportsNativeSwitch(): boolean {
   return (
@@ -61,15 +68,23 @@ export default function FeatureControlPanel({
   const sleepHelpId = useId();
   const drainId = useId();
   const drainHelpId = useId();
+  const usersId = useId();
+  const usersHelpId = useId();
+  const concId = useId();
+  const concHelpId = useId();
+  const slowPctId = useId();
+  const slowPctHelpId = useId();
 
   const [nativeSwitch, setNativeSwitch] = useState(true);
-  const [busyAction, setBusyAction] = useState<"single" | "compare" | null>(null);
+  const [busyAction, setBusyAction] = useState<"single" | "compare" | "batch" | null>(null);
+  const [batchSize, setBatchSize] = useState<number>(6);
   const [statusBanner, setStatusBanner] = useState<{
     tone: "ok" | "fail" | "warn" | "info";
     text: string;
   } | null>(null);
   const [lastRun, setLastRun] = useState<RunRecord | null>(null);
   const [comparisonRows, setComparisonRows] = useState<SandboxComparisonRow[]>([]);
+  const [batchResult, setBatchResult] = useState<SandboxBatchResponse | null>(null);
 
   useEffect(() => {
     setNativeSwitch(supportsNativeSwitch());
@@ -78,18 +93,7 @@ export default function FeatureControlPanel({
   const bridgeOnline = devHealth?.ok === true;
   const activeGuide = MODE_GUIDE[flags.shutdown_mode];
 
-  const applyPatch = async (
-    patch: Partial<
-      Pick<
-        ManualFlagState,
-        | "rehearsals_enabled"
-        | "shutdown_mode"
-        | "prestop_sleep_seconds"
-        | "drain_timeout_seconds"
-        | "profile"
-      >
-    >,
-  ) => {
+  const applyPatch = async (patch: ManualFlagUpdate) => {
     const optimistic: ManualFlagState = {
       ...flags,
       ...patch,
@@ -108,11 +112,11 @@ export default function FeatureControlPanel({
 
     const res = await updateManualFlags(patch);
     if (res.ok) {
-      onFlagsChanged(res.data);
+      onFlagsChanged({ ...optimistic, ...res.data });
       setStatusBanner({
         tone: res.data.rehearsals_enabled ? "info" : "warn",
         text: res.data.rehearsals_enabled
-          ? `Saved rev ${res.data.revision}: ${res.data.shutdown_mode} (${res.data.profile}, sleep ${res.data.prestop_sleep_seconds}s, drain ${res.data.drain_timeout_seconds}s).`
+          ? `Saved rev ${res.data.revision}: ${res.data.shutdown_mode} · ${res.data.synthetic_users} users (c=${res.data.concurrency}, ${res.data.slow_request_pct}% slow).`
           : `Kill switch OFF (rev ${res.data.revision}): new rollouts are blocked with HTTP 409 gate_disabled.`,
       });
     } else {
@@ -131,12 +135,12 @@ export default function FeatureControlPanel({
     setBusyAction("single");
     setStatusBanner({
       tone: "info",
-      text: `Executing local HTTP/1.1 rollout under ${flags.shutdown_mode} (${flags.profile})...`,
+      text: `Executing local HTTP/1.1 rollout (${flags.synthetic_users} synthetic users, c=${flags.concurrency}) under ${flags.shutdown_mode}...`,
     });
     const res = await triggerSandboxRun(108);
     setBusyAction(null);
     if (res.ok) {
-      onFlagsChanged(res.data.flags);
+      onFlagsChanged({ ...flags, ...res.data.flags });
       setLastRun(res.data.record);
       onSandboxRunCreated(res.data.record);
       const s = res.data.summary;
@@ -173,12 +177,12 @@ export default function FeatureControlPanel({
     setBusyAction("compare");
     setStatusBanner({
       tone: "info",
-      text: `Replaying identical ${flags.profile} workload across all 4 strategies...`,
+      text: `Replaying identical ${flags.synthetic_users}-user ${flags.profile} workload across all 4 strategies...`,
     });
     const res = await triggerCompareAll(108);
     setBusyAction(null);
     if (res.ok) {
-      onFlagsChanged(res.data.flags);
+      onFlagsChanged({ ...flags, ...res.data.flags });
       setComparisonRows(res.data.comparisons);
       const latest = res.data.comparisons[res.data.comparisons.length - 1]?.record ?? null;
       setLastRun(latest);
@@ -187,7 +191,7 @@ export default function FeatureControlPanel({
       const broken = res.data.comparisons.find((c) => c.mode === "none")?.summary;
       setStatusBanner({
         tone: "ok",
-        text: `4-mode matrix complete: none dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}; sleep_then_drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
+        text: `4-mode matrix complete (${flags.synthetic_users} users each): none dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}; sleep_then_drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
       });
     } else if (res.status === 409) {
       setStatusBanner({
@@ -202,7 +206,53 @@ export default function FeatureControlPanel({
     }
   };
 
+  const handleSimulateBatch = async () => {
+    if (!bridgeOnline) {
+      setStatusBanner({
+        tone: "warn",
+        text: "Sandbox bridge (:8001) is offline. Run `make -C simple_web_testing simpleUI` to run a multi-user batch.",
+      });
+      return;
+    }
+    setBusyAction("batch");
+    setStatusBanner({
+      tone: "info",
+      text: `Simulating ${batchSize} distinct virtual identities (${flags.synthetic_users} reqs each) across 3 experiment arms...`,
+    });
+    const res = await triggerSimulateBatch(batchSize, 1001);
+    setBusyAction(null);
+    if (res.ok) {
+      onFlagsChanged({ ...flags, ...res.data.flags });
+      setBatchResult(res.data);
+      res.data.runs.forEach((row) => onSandboxRunCreated(row.record));
+      const latest = res.data.runs[res.data.runs.length - 1]?.record ?? null;
+      if (latest) setLastRun(latest);
+      const totalReqs = Object.values(res.data.arms).reduce((acc, a) => acc + a.requests_total, 0);
+      const totalDrops = Object.values(res.data.arms).reduce((acc, a) => acc + a.requests_failed, 0);
+      setStatusBanner({
+        tone: "ok",
+        text: `Multi-user batch ${res.data.batch_id} complete: ${res.data.identity_count} virtual identities (${totalReqs} total requests, ${totalDrops} dropped across 3 arms).`,
+      });
+    } else if (res.status === 409) {
+      setStatusBanner({
+        tone: "warn",
+        text: `Blocked by kill switch (HTTP 409): ${res.error}`,
+      });
+    } else {
+      setStatusBanner({
+        tone: "fail",
+        text: `Batch simulation failed (${res.status ?? "offline"}): ${res.error}`,
+      });
+    }
+  };
+
   const lastVerdict = lastRun ? describeRunVerdict(lastRun) : null;
+  const activePresetId = SYNTHETIC_LOAD_PRESETS.find(
+    (p) =>
+      p.synthetic_users === flags.synthetic_users &&
+      p.concurrency === flags.concurrency &&
+      p.slow_request_pct === flags.slow_request_pct,
+  )?.id;
 
   return (
     <div className="ot-view">
@@ -230,13 +280,12 @@ export default function FeatureControlPanel({
             </ol>
           </nav>
           <h1 id={formHeadingId} className="ot-page-title">
-            Feature Switches &amp; Rollout Controls
+            Feature Switches &amp; Synthetic Load Controls
           </h1>
           <p className="ot-page-sub">
             Local dev sandbox (<code className="ot-code-inline">:8001</code>,{" "}
             {devHealth?.ok ? `${devHealth.data.time_scale}x time-scaled` : "preview mode"}) · zero
-            Flagsmith credentials in browser · exports marked{" "}
-            <code className="ot-code-inline">synthetic: true</code>.
+            Flagsmith keys · all exports tagged <code className="ot-code-inline">synthetic: true</code>.
           </p>
         </div>
 
@@ -290,8 +339,8 @@ export default function FeatureControlPanel({
               </h2>
               <p id={killHelpId} className="ot-setting-desc">
                 {flags.rehearsals_enabled
-                  ? "Enabled — local rollout tests run normally. Switch off to verify HTTP 409 gate_disabled refusal."
-                  : "Disabled — stop gate is active and refuses new rollouts with HTTP 409 until re-enabled."}
+                  ? "Enabled — local rollout tests and synthetic batches run normally. Flip off to verify HTTP 409 refusal."
+                  : "Disabled — stop gate is active and refuses single, 4-mode, and batch runs with HTTP 409."}
               </p>
             </div>
 
@@ -356,7 +405,116 @@ export default function FeatureControlPanel({
           </fieldset>
         </div>
 
-        {/* Section 3: Profile & Timers Side-by-Side */}
+        {/* Section 3: Synthetic Users & Load Controls (Dev Sandbox Only) */}
+        <div className="ot-settings-section">
+          <div className="ot-setting-row">
+            <div className="ot-setting-copy">
+              <h2 className="ot-setting-title">Synthetic Users &amp; Virtual Load</h2>
+              <p className="ot-setting-desc">
+                Scale simulated virtual HTTP/1.1 users per rollout (4–100) and concurrent
+                connections (1–64) deterministically from the run seed.
+              </p>
+            </div>
+
+            <div className="ot-segmented" role="group" aria-label="Synthetic user load presets">
+              {SYNTHETIC_LOAD_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="ot-seg-btn"
+                  aria-pressed={activePresetId === preset.id}
+                  onClick={() =>
+                    void applyPatch({
+                      synthetic_users: preset.synthetic_users,
+                      concurrency: preset.concurrency,
+                      slow_request_pct: preset.slow_request_pct,
+                    })
+                  }
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ot-three-col">
+            <div className="ot-slider-box">
+              <div className="ot-slider-head">
+                <label htmlFor={usersId}>Synthetic Users (Requests)</label>
+                <span className="ot-badge ot-badge-ok">{flags.synthetic_users} users</span>
+              </div>
+              <input
+                id={usersId}
+                name="synthetic_users"
+                type="range"
+                min={4}
+                max={100}
+                step={2}
+                value={flags.synthetic_users}
+                aria-valuetext={`${flags.synthetic_users} synthetic users`}
+                aria-describedby={usersHelpId}
+                className="ot-slider"
+                style={sliderStyle(4, 100, flags.synthetic_users)}
+                onChange={(e) => void applyPatch({ synthetic_users: Number(e.target.value) })}
+              />
+              <p id={usersHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
+                Total simulated HTTP/1.1 requests fired across the rollout window.
+              </p>
+            </div>
+
+            <div className="ot-slider-box">
+              <div className="ot-slider-head">
+                <label htmlFor={concId}>Concurrent Connections</label>
+                <span className="ot-badge ot-badge-sky">
+                  {Math.min(flags.concurrency, flags.synthetic_users)} sockets
+                </span>
+              </div>
+              <input
+                id={concId}
+                name="concurrency"
+                type="range"
+                min={1}
+                max={64}
+                step={1}
+                value={flags.concurrency}
+                aria-valuetext={`${flags.concurrency} concurrent connections`}
+                aria-describedby={concHelpId}
+                className="ot-slider"
+                style={sliderStyle(1, 64, flags.concurrency)}
+                onChange={(e) => void applyPatch({ concurrency: Number(e.target.value) })}
+              />
+              <p id={concHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
+                Max parallel HTTP/1.1 clients open against the local aiohttp pod.
+              </p>
+            </div>
+
+            <div className="ot-slider-box">
+              <div className="ot-slider-head">
+                <label htmlFor={slowPctId}>Slow-Job Users (%)</label>
+                <span className="ot-badge ot-badge-warn">{flags.slow_request_pct}%</span>
+              </div>
+              <input
+                id={slowPctId}
+                name="slow_request_pct"
+                type="range"
+                min={0}
+                max={80}
+                step={5}
+                value={flags.slow_request_pct}
+                aria-valuetext={`${flags.slow_request_pct} percent slow requests`}
+                aria-describedby={slowPctHelpId}
+                className="ot-slider"
+                style={sliderStyle(0, 80, flags.slow_request_pct)}
+                onChange={(e) => void applyPatch({ slow_request_pct: Number(e.target.value) })}
+              />
+              <p id={slowPctHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
+                Share of virtual users running long 14–20 s jobs (long_requests) or slow tails.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 4: Profile & Shutdown Timers Side-by-Side */}
         <div className="ot-settings-section">
           <div className="ot-two-col">
             <fieldset className="ot-fieldset">
@@ -367,8 +525,8 @@ export default function FeatureControlPanel({
                     {
                       id: "long_requests" as ProfileName,
                       title: "long_requests",
-                      meta: "2–20 s jobs",
-                      desc: "Shows sharp contrast: slow requests drop under none & prestop_sleep, survive sleep_then_drain.",
+                      meta: "up to 20 s jobs",
+                      desc: "Sharpest contrast: slow requests drop under none & prestop_sleep, survive sleep_then_drain.",
                     },
                     {
                       id: "short_api" as ProfileName,
@@ -471,13 +629,56 @@ export default function FeatureControlPanel({
           </div>
         </div>
 
-        {/* Section 4: Effective Pipeline & Footer Action Row */}
+        {/* Section 5: Multi-Identity Split Batch Simulator */}
+        <div className="ot-settings-section">
+          <div className="ot-setting-row">
+            <div className="ot-setting-copy">
+              <h2 className="ot-setting-title">Multi-Identity Traffic Split Simulator</h2>
+              <p className="ot-setting-desc">
+                Run a batch of distinct synthetic identities (<code className="ot-code-inline">sandbox-user-001</code>
+                …) evenly across the 3 experiment arms (<code className="ot-code-inline">prestop_sleep</code>,{" "}
+                <code className="ot-code-inline">sleep_then_drain</code>,{" "}
+                <code className="ot-code-inline">drain_then_exit</code>) locally.
+              </p>
+            </div>
+
+            <div className="ot-page-actions">
+              <div className="ot-segmented" role="group" aria-label="Number of synthetic identities">
+                {BATCH_SIZE_OPTIONS.map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    className="ot-seg-btn"
+                    aria-pressed={batchSize === count}
+                    onClick={() => setBatchSize(count)}
+                  >
+                    {count} IDs
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="ot-btn ot-btn-white"
+                disabled={busyAction !== null}
+                onClick={() => void handleSimulateBatch()}
+              >
+                {busyAction === "batch"
+                  ? `Simulating ${batchSize} IDs...`
+                  : `Simulate ${batchSize}-User Batch`}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 6: Effective Pipeline & Footer Action Row */}
         <div className="ot-settings-section">
           <div className="ot-setting-row">
             <div style={{ display: "grid", gap: "8px" }}>
               <span className="ot-label-upper">Effective Shutdown Sequence</span>
               <div className="ot-lifecycle-strip">
-                <span className="ot-phase-chip is-sky">{flags.profile}</span>
+                <span className="ot-phase-chip is-sky">
+                  {flags.synthetic_users} users · c={Math.min(flags.concurrency, flags.synthetic_users)}
+                </span>
                 <span className="ot-phase-arrow">&rarr;</span>
                 <span className={`ot-phase-chip ${activeGuide.usesSleep ? "is-active" : ""}`}>
                   {activeGuide.usesSleep ? `preStop (${flags.prestop_sleep_seconds}s)` : "No preStop"}
@@ -486,9 +687,7 @@ export default function FeatureControlPanel({
                 <span className="ot-phase-chip">SIGTERM</span>
                 <span className="ot-phase-arrow">&rarr;</span>
                 <span
-                  className={`ot-phase-chip ${
-                    activeGuide.usesDrain ? "is-active" : "is-fail"
-                  }`}
+                  className={`ot-phase-chip ${activeGuide.usesDrain ? "is-active" : "is-fail"}`}
                 >
                   {activeGuide.usesDrain
                     ? `Drain (${flags.drain_timeout_seconds}s)`
@@ -533,7 +732,7 @@ export default function FeatureControlPanel({
         </div>
       </form>
 
-      {/* Latest Verdict Strip (only after running a test) */}
+      {/* Latest Verdict Strip */}
       {lastRun && lastVerdict && (
         <div className={`ot-banner tone-${lastVerdict.tone}`} aria-live="polite">
           <div>
@@ -550,12 +749,76 @@ export default function FeatureControlPanel({
         </div>
       )}
 
+      {/* Multi-Identity Batch Arm Summary */}
+      {batchResult && (
+        <section className="ot-card" aria-labelledby="batch-result-heading">
+          <div className="ot-card-head">
+            <div>
+              <h2 id="batch-result-heading" className="ot-card-title">
+                Multi-Identity Batch Results ({batchResult.identity_count} synthetic identities)
+              </h2>
+              <p className="ot-card-sub">
+                Batch <code className="ot-code-inline">{batchResult.batch_id}</code> ·{" "}
+                {batchResult.flags.synthetic_users} reqs/identity · c={batchResult.flags.concurrency}
+              </p>
+            </div>
+            <span className="ot-badge ot-badge-warn">SYNTHETIC LOCAL BATCH</span>
+          </div>
+
+          <div className="ot-strategy-matrix">
+            {(["prestop_sleep", "sleep_then_drain", "drain_then_exit"] as const).map((arm) => {
+              const s = batchResult.arms[arm];
+              if (!s) return null;
+              const clean = s.requests_failed === 0 && s.requests_unobserved === 0;
+              return (
+                <article
+                  key={arm}
+                  className={`ot-strategy-col ${clean ? "is-winner" : ""}`}
+                >
+                  <div className="ot-card-head">
+                    <span className="mono" style={{ fontWeight: 600, fontSize: "14px" }}>
+                      {arm}
+                    </span>
+                    <span className={`ot-badge ${clean ? "ot-badge-ok" : "ot-badge-fail"}`}>
+                      {s.zero_drop_runs}/{s.identities} clean
+                    </span>
+                  </div>
+                  <div className="ot-strategy-kpis">
+                    <div className="ot-col-metric">
+                      <span className="ot-col-metric-label">Survival</span>
+                      <span
+                        className={`ot-kpi-figure ${clean ? "tone-ok" : "tone-fail"}`}
+                        style={{ fontSize: "20px" }}
+                      >
+                        {formatPct(s.survival_rate)}
+                      </span>
+                    </div>
+                    <div className="ot-col-metric">
+                      <span className="ot-col-metric-label">Dropped</span>
+                      <span
+                        className={`ot-kpi-figure ${s.requests_failed > 0 ? "tone-fail" : ""}`}
+                        style={{ fontSize: "20px" }}
+                      >
+                        {s.requests_failed}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                    {s.requests_completed}/{s.requests_total} ok · {s.requests_unobserved} unobs
+                  </span>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Live 4-Mode Comparison Rows */}
       {comparisonRows.length > 0 && (
         <section className="ot-log-panel" aria-labelledby="compare-all-heading">
           <div className="ot-log-panel-head">
             <span id="compare-all-heading" className="ot-label-upper">
-              Live 4-Mode Comparison ({flags.profile})
+              Live 4-Mode Comparison ({flags.synthetic_users} users · {flags.profile})
             </span>
             <span className="ot-badge ot-badge-sky">local dev sandbox · synthetic</span>
           </div>
@@ -572,7 +835,10 @@ export default function FeatureControlPanel({
                 <div
                   key={row.mode}
                   className="ot-run-row"
-                  style={{ gridTemplateColumns: "minmax(200px, 1.4fr) repeat(3, minmax(72px, 0.5fr)) auto" }}
+                  style={{
+                    gridTemplateColumns:
+                      "minmax(200px, 1.4fr) repeat(3, minmax(72px, 0.5fr)) auto",
+                  }}
                 >
                   <div className="ot-run-row-id">
                     <div
@@ -596,7 +862,9 @@ export default function FeatureControlPanel({
 
                   <div className="ot-col-metric">
                     <span className="ot-col-metric-label">Failed</span>
-                    <span className={`ot-col-metric-val ${s.requests_failed > 0 ? "tone-fail" : ""}`}>
+                    <span
+                      className={`ot-col-metric-val ${s.requests_failed > 0 ? "tone-fail" : ""}`}
+                    >
                       {s.requests_failed}
                     </span>
                   </div>
@@ -604,7 +872,9 @@ export default function FeatureControlPanel({
                   <div className="ot-col-metric">
                     <span className="ot-col-metric-label">Unobserved</span>
                     <span
-                      className={`ot-col-metric-val ${s.requests_unobserved > 0 ? "tone-warn" : ""}`}
+                      className={`ot-col-metric-val ${
+                        s.requests_unobserved > 0 ? "tone-warn" : ""
+                      }`}
                     >
                       {s.requests_unobserved}
                     </span>

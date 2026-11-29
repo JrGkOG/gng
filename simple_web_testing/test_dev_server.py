@@ -48,9 +48,24 @@ def test_dev_health_and_manual_flag_switching(tmp_path: Path) -> None:
     assert body["profile"] == "short_api"
     assert body["revision"] == 2
 
-    # Invalid sleep > 15s is rejected by Pydantic bounds.
+    # Invalid sleep > 15s or synthetic_users > 100 are rejected by Pydantic bounds.
     bad = client.post("/dev-api/flags", json={"prestop_sleep_seconds": 99})
     assert bad.status_code == 422
+    bad_users = client.post("/dev-api/flags", json={"synthetic_users": 500})
+    assert bad_users.status_code == 422
+    bad_conc = client.post("/dev-api/flags", json={"concurrency": 0})
+    assert bad_conc.status_code == 422
+
+    # Valid synthetic user load update persists and bumps revision.
+    load_update = client.post(
+        "/dev-api/flags",
+        json={"synthetic_users": 48, "concurrency": 32, "slow_request_pct": 20},
+    )
+    assert load_update.status_code == 200
+    assert load_update.json()["synthetic_users"] == 48
+    assert load_update.json()["concurrency"] == 32
+    assert load_update.json()["slow_request_pct"] == 20
+    assert load_update.json()["revision"] == 3
 
 
 def test_kill_switch_blocks_run_and_compare_with_409(tmp_path: Path) -> None:
@@ -66,6 +81,10 @@ def test_kill_switch_blocks_run_and_compare_with_409(tmp_path: Path) -> None:
     blocked_cmp = client.post("/dev-api/compare-all", json={"seed": 108})
     assert blocked_cmp.status_code == 409
     assert blocked_cmp.json()["error"] == "gate_disabled"
+
+    blocked_batch = client.post("/dev-api/simulate-batch", json={"identity_count": 3})
+    assert blocked_batch.status_code == 409
+    assert blocked_batch.json()["error"] == "gate_disabled"
 
 
 def test_live_local_sandbox_run_none_drops_and_sleep_then_drain_saves_all(tmp_path: Path) -> None:
@@ -126,3 +145,47 @@ def test_compare_all_runs_all_four_modes_on_same_workload(tmp_path: Path) -> Non
     assert by_mode["prestop_sleep"]["requests_failed"] > 0
     assert by_mode["sleep_then_drain"]["requests_failed"] == 0
     assert by_mode["sleep_then_drain"]["requests_completed"] == by_mode["sleep_then_drain"]["requests_total"]
+
+
+def test_adjustable_synthetic_users_and_multi_identity_batch(tmp_path: Path) -> None:
+    client = _client(tmp_path, time_scale=0.025)
+
+    # Scale synthetic users up to 36 with concurrency 24 and verify RunRecord reflects exact settings.
+    upd = client.post(
+        "/dev-api/flags",
+        json={
+            "shutdown_mode": "sleep_then_drain",
+            "profile": "long_requests",
+            "synthetic_users": 36,
+            "concurrency": 24,
+            "slow_request_pct": 25,
+        },
+    )
+    assert upd.status_code == 200
+
+    scaled_run = client.post("/dev-api/run", json={"seed": 202})
+    assert scaled_run.status_code == 200
+    rec = RunRecord.model_validate(scaled_run.json()["record"])
+    assert rec.synthetic is True
+    assert len(rec.requests) == 36
+    assert rec.client_settings.concurrency == 24
+    assert "dev_sandbox_synthetic_users_36" in rec.exclusions
+    assert scaled_run.json()["summary"]["requests_failed"] == 0
+    assert scaled_run.json()["summary"]["requests_completed"] == 36
+
+    # Simulate a 6-identity batch across the 3 experiment arms (2 per arm).
+    client.post("/dev-api/flags", json={"synthetic_users": 12, "concurrency": 12, "slow_request_pct": 25})
+    batch = client.post("/dev-api/simulate-batch", json={"identity_count": 6, "seed_start": 1001})
+    assert batch.status_code == 200
+    body = batch.json()
+    assert body["synthetic"] is True
+    assert body["identity_count"] == 6
+    assert len(body["runs"]) == 6
+    identities = {row["identity"] for row in body["runs"]}
+    assert len(identities) == 6
+    assert all(row["record"]["synthetic"] is True for row in body["runs"])
+    assert set(body["arms"].keys()) == {"prestop_sleep", "sleep_then_drain", "drain_then_exit"}
+    assert all(arm["identities"] == 2 for arm in body["arms"].values())
+    assert body["arms"]["sleep_then_drain"]["requests_failed"] == 0
+    assert body["arms"]["sleep_then_drain"]["zero_drop_runs"] == 2
+    assert body["arms"]["prestop_sleep"]["requests_failed"] > 0

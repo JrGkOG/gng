@@ -512,6 +512,12 @@ export default function RunDetailPanel({
                   </div>
                 );
               })}
+              {record.requests.length > 20 && (
+                <p className="ot-hint" style={{ fontSize: "11.5px", paddingBlockStart: "4px" }}>
+                  Showing first 20 of {record.requests.length} requests in timeline lanes — inspect
+                  all {record.requests.length} in the Cutover Request Matrix and Full Table below.
+                </p>
+              )}
             </div>
           </section>
 

@@ -61,7 +61,9 @@ export default function TopBar({
           />
           <span>{flags.shutdown_mode}</span>
           <span style={{ color: "var(--text-muted)" }}>·</span>
-          <span style={{ color: "var(--text-secondary)" }}>{flags.profile}</span>
+          <span style={{ color: "var(--text-secondary)" }}>
+            {flags.synthetic_users} users
+          </span>
         </button>
       </div>
 

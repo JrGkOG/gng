@@ -7,9 +7,9 @@
 ## What's Inside
 
 1. **Feature Switches (`FeatureControlPanel.tsx` + `dev_server.py`)**
-   - Plain-English 3-step introduction to Dr Doom.
-   - Real manual kill switch (`rehearsals_enabled` ON/OFF) — turning it OFF blocks new runs with HTTP `409 gate_disabled`.
+   - Real manual kill switch (`rehearsals_enabled` ON/OFF) — turning it OFF blocks single, 4-mode, and batch runs with HTTP `409 gate_disabled`.
    - 4-way shutdown strategy switch (`none`, `prestop_sleep`, `drain_then_exit`, `sleep_then_drain`), profile selector (`long_requests` / `short_api`), and PreStop Sleep / Drain Timeout sliders.
+   - Adjustable **Synthetic Users & Virtual Load** controls (`4–100` virtual users/requests, `1–64` concurrent HTTP/1.1 sockets, `0–80%` slow-job mix, plus quick presets) and a **Multi-Identity Traffic Split Simulator** (`POST /dev-api/simulate-batch` for `3–15` distinct synthetic identities across all 3 experiment arms).
    - One-click **Run Live Rollout** and **Compare All 4 Modes Side-by-Side** running Area A's real local aiohttp `SampleServiceController` (time-scaled, zero Flagsmith keys).
 2. **Runs List (`RunsListPanel.tsx`)**
    - 4 Obsidian Telemetry KPI blocks (Total Runs Loaded, Zero-Drop Pass Rate, Request Survival, Worst Single-Run Drop), strategy/source filters, search, and 2-column run telemetry cards.
