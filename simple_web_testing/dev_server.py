@@ -99,6 +99,7 @@ class SandboxBatchRequest(BaseModel):
 
     identity_count: int = Field(default=6, ge=3, le=15)
     seed_start: int = Field(default=900001, ge=1, le=950000)
+    profile: ProfileName | None = None
 
 
 def _planned_requests_for_flags(
@@ -415,7 +416,7 @@ def create_dev_app(
             return []
         files = sorted(runs_dir.glob("run-record-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
         out: list[dict] = []
-        for path in files[:30]:
+        for path in files[:120]:
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 # Sandbox records saved by earlier versions were mislabeled.
@@ -546,6 +547,9 @@ def create_dev_app(
                 )
 
             batch_id = uuid4().hex[:8]
+            effective_flags = (
+                flags.model_copy(update={"profile": req.profile}) if req.profile else flags
+            )
             sem = asyncio.Semaphore(3)
 
             async def _run_identity(idx: int) -> dict:
@@ -553,7 +557,7 @@ def create_dev_app(
                 identity = f"sandbox-user-{idx + 1:03d}-{batch_id}"
                 async with sem:
                     record = await execute_local_sandbox_rollout(
-                        flags,
+                        effective_flags,
                         mode_override=arm,
                         seed=req.seed_start + idx,
                         identity_override=identity,

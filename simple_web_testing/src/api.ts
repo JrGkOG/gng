@@ -563,11 +563,15 @@ export const triggerCompareAll = (seed = 108) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seed }),
   });
-export const triggerSimulateBatch = (identity_count = 6, seed_start = 900001) =>
+export const triggerSimulateBatch = (
+  identity_count = 6,
+  seed_start = 900001,
+  profile?: ProfileName,
+) =>
   fetchJson<SandboxBatchResponse>("/dev-api/simulate-batch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identity_count, seed_start }),
+    body: JSON.stringify({ identity_count, seed_start, ...(profile ? { profile } : {}) }),
   });
 export const getSandboxRuns = () => fetchJson<SandboxRunList>("/dev-api/runs");
 
@@ -828,4 +832,114 @@ export function summarizeRunsByStrategy(runs: RunSummary[]): StrategyBreakdownIt
 export function pickBestStrategySummary(runs: RunSummary[]): StrategyBreakdownItem | null {
   const ranked = summarizeRunsByStrategy(runs);
   return ranked.find((item) => item.scorableRuns > 0) ?? ranked[0] ?? null;
+}
+
+export interface SandboxProfileArmStats extends StrategyBreakdownItem {
+  mode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit";
+  role: "control" | "treatment";
+}
+
+export interface SandboxProfileEvaluation {
+  profile: ProfileName;
+  profileLabel: string;
+  minRunsPerArm: number;
+  ready: boolean;
+  totalRuns: number;
+  arms: SandboxProfileArmStats[];
+  winnerMode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit" | null;
+  tiedCleanModes: ("prestop_sleep" | "sleep_then_drain" | "drain_then_exit")[];
+  headline: string;
+  detail: string;
+}
+
+const SANDBOX_BENCHMARK_ARMS: readonly {
+  mode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit";
+  role: "control" | "treatment";
+  tieRank: number;
+}[] = [
+  { mode: "prestop_sleep", role: "control", tieRank: 1 },
+  { mode: "sleep_then_drain", role: "treatment", tieRank: 3 },
+  { mode: "drain_then_exit", role: "treatment", tieRank: 2 },
+];
+
+export function evaluateSandboxProfile(
+  runs: RunSummary[],
+  profile: ProfileName,
+  minRunsPerArm = 2,
+): SandboxProfileEvaluation {
+  const profileRuns = runs.filter((r) => r.profile === profile);
+  const arms: SandboxProfileArmStats[] = SANDBOX_BENCHMARK_ARMS.map(({ mode, role }) => {
+    const modeRuns = profileRuns.filter((r) => r.assigned_mode === mode);
+    const agg = aggregateRunsTelemetry(modeRuns);
+    return {
+      ...agg,
+      mode,
+      role,
+      label: formatModeName(mode),
+      shortLabel: formatModeShortName(mode),
+    };
+  });
+
+  const totalRuns = arms.reduce((acc, a) => acc + a.scorableRuns, 0);
+  const ready = arms.every((a) => a.scorableRuns >= minRunsPerArm);
+  const profileLabel = formatProfileName(profile);
+
+  if (!ready) {
+    const missing = arms
+      .filter((a) => a.scorableRuns < minRunsPerArm)
+      .map((a) => `${a.shortLabel} (${a.scorableRuns}/${minRunsPerArm})`)
+      .join(", ");
+    return {
+      profile,
+      profileLabel,
+      minRunsPerArm,
+      ready: false,
+      totalRuns,
+      arms,
+      winnerMode: null,
+      tiedCleanModes: [],
+      headline: `Need at least ${minRunsPerArm} sandbox runs per strategy arm`,
+      detail: `Missing sample floor on ${profileLabel}: ${missing}. Click Run 9-Run Benchmark to execute 3 live HTTP/1.1 runs per arm.`,
+    };
+  }
+
+  const tieRankOf = (mode: string) =>
+    SANDBOX_BENCHMARK_ARMS.find((a) => a.mode === mode)?.tieRank ?? 0;
+
+  const ranked = [...arms].sort((a, b) => {
+    const rateDiff = (b.zeroDropRate ?? -1) - (a.zeroDropRate ?? -1);
+    if (Math.abs(rateDiff) > 1e-9) return rateDiff;
+    const survDiff = (b.requestSurvivalRate ?? -1) - (a.requestSurvivalRate ?? -1);
+    if (Math.abs(survDiff) > 1e-9) return survDiff;
+    if (a.totalFailed !== b.totalFailed) return a.totalFailed - b.totalFailed;
+    return tieRankOf(b.mode) - tieRankOf(a.mode);
+  });
+
+  const top = ranked[0];
+  const control = arms.find((a) => a.mode === "prestop_sleep") ?? ranked[ranked.length - 1];
+  const tiedCleanModes = arms
+    .filter((a) => a.zeroDropRate === 1 && a.totalFailed === 0 && a.totalUnobserved === 0)
+    .map((a) => a.mode);
+
+  const isCleanTie = tiedCleanModes.length > 1 && tiedCleanModes.includes(top.mode);
+  const headline = isCleanTie
+    ? `${top.label} selected (100% zero-drop with full pre-stop + drain protection)`
+    : `${top.label} leads ${profileLabel} at ${formatPct(top.zeroDropRate)} zero-drop`;
+
+  const detail = isCleanTie
+    ? `${tiedCleanModes.map(formatModeShortName).join(" and ")} all achieved 100.0% zero-drop across ${top.scorableRuns} runs each; ${top.label} is preferred because it guards against both endpoint lag and slow jobs.`
+    : `${top.label} completed ${top.totalCompleted}/${top.totalRequests} requests (${top.zeroDropRuns}/${top.scorableRuns} zero-drop runs) vs ${control.label} at ${formatPct(control.zeroDropRate)} (${control.totalFailed} dropped).`;
+
+  return {
+    profile,
+    profileLabel,
+    minRunsPerArm,
+    ready: true,
+    totalRuns,
+    arms,
+    winnerMode: top.mode,
+    tiedCleanModes,
+    headline,
+    detail,
+  };
 }

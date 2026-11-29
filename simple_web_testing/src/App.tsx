@@ -495,8 +495,10 @@ export default function App() {
             <ResultsPanel
               runs={combinedRuns}
               results={results}
+              devHealth={devHealth}
               onBackToRuns={() => setActiveTab("runs")}
               onInspectRun={handleInspectRun}
+              onSandboxRunCreated={handleSandboxRunCreated}
             />
           </div>
 

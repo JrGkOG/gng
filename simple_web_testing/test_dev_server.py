@@ -189,3 +189,14 @@ def test_adjustable_synthetic_users_and_multi_identity_batch(tmp_path: Path) -> 
     assert body["arms"]["sleep_then_drain"]["requests_failed"] == 0
     assert body["arms"]["sleep_then_drain"]["zero_drop_runs"] == 2
     assert body["arms"]["prestop_sleep"]["requests_failed"] > 0
+
+    # Batch supports explicit profile override (e.g. short_api) without mutating saved flags.
+    short_batch = client.post(
+        "/dev-api/simulate-batch",
+        json={"identity_count": 3, "seed_start": 910001, "profile": "short_api"},
+    )
+    assert short_batch.status_code == 200
+    short_body = short_batch.json()
+    assert short_body["synthetic"] is True
+    assert all(row["record"]["profile"] == "short_api" for row in short_body["runs"])
+    assert client.get("/dev-api/flags").json()["profile"] == "long_requests"

@@ -10,6 +10,7 @@ import {
   computeRunMetrics,
   conversionRate,
   describeRunVerdict,
+  evaluateSandboxProfile,
   excludedTotal,
   formatLiftInterval,
   formatModeName,
@@ -598,5 +599,41 @@ describe("FastAPI v1 client helpers", () => {
     expect(best?.zeroDropRate).toBe(1);
     expect(best?.requestSurvivalRate).toBe(1);
     expect(best?.totalFailed).toBe(0);
+
+    // evaluateSandboxProfile requires minRunsPerArm (default 2) per arm before selecting a winner.
+    const notReady = evaluateSandboxProfile(runs, "short_api", 2);
+    expect(notReady.ready).toBe(false);
+    expect(notReady.winnerMode).toBeNull();
+
+    const fullShortRuns: RunSummary[] = [
+      ...["prestop_sleep", "sleep_then_drain", "drain_then_exit"].flatMap((mode, idx) => [
+        {
+          run_id: `short-${mode}-1`,
+          state: "completed" as const,
+          profile: "short_api",
+          synthetic: true,
+          assigned_mode: mode,
+          requests_total: 24,
+          requests_completed: idx === 2 ? 22 : 24,
+          requests_failed: idx === 2 ? 2 : 0,
+          requests_unobserved: 0,
+        },
+        {
+          run_id: `short-${mode}-2`,
+          state: "completed" as const,
+          profile: "short_api",
+          synthetic: true,
+          assigned_mode: mode,
+          requests_total: 24,
+          requests_completed: idx === 2 ? 21 : 24,
+          requests_failed: idx === 2 ? 3 : 0,
+          requests_unobserved: 0,
+        },
+      ]),
+    ];
+    const shortReady = evaluateSandboxProfile(fullShortRuns, "short_api", 2);
+    expect(shortReady.ready).toBe(true);
+    expect(shortReady.winnerMode).toBe("sleep_then_drain");
+    expect(shortReady.tiedCleanModes).toEqual(["prestop_sleep", "sleep_then_drain"]);
   });
 });
