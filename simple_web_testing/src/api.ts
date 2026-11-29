@@ -563,17 +563,22 @@ export const triggerCompareAll = (seed = 108) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seed }),
   });
-export const triggerSimulateBatch = (identity_count = 6, seed_start = 1001) =>
+export const triggerSimulateBatch = (
+  identity_count = 6,
+  seed_start = 900001,
+  profile?: ProfileName,
+) =>
   fetchJson<SandboxBatchResponse>("/dev-api/simulate-batch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ identity_count, seed_start }),
+    body: JSON.stringify({ identity_count, seed_start, ...(profile ? { profile } : {}) }),
   });
 export const getSandboxRuns = () => fetchJson<SandboxRunList>("/dev-api/runs");
 
 export interface ModeGuideItem {
   id: ShutdownModeName;
   label: string;
+  shortLabel: string;
   role: string;
   riskTag: string;
   tone: "ok" | "fail" | "warn" | "info";
@@ -586,49 +591,89 @@ export interface ModeGuideItem {
 export const MODE_GUIDE: Record<ShutdownModeName, ModeGuideItem> = {
   none: {
     id: "none",
-    label: "No Protection (none)",
+    label: "Immediate Exit",
+    shortLabel: "Immediate Exit",
     role: "Broken Baseline",
     riskTag: "DROPS TRAFFIC",
     tone: "fail",
-    plainEnglish: "Pod exits the instant Kubernetes sends SIGTERM — no sleep, no waiting for active requests.",
-    whatHappensToUsers: "Every request still running on the old pod is cut off immediately with a connection reset.",
+    plainEnglish:
+      "Terminates the pod immediately when Kubernetes sends SIGTERM without waiting for endpoint removal or active work.",
+    whatHappensToUsers:
+      "Every active HTTP/1.1 request still running on the old pod is severed mid-flight with a connection reset.",
     usesSleep: false,
     usesDrain: false,
   },
   prestop_sleep: {
     id: "prestop_sleep",
-    label: "Sleep Only (prestop_sleep)",
+    label: "Pre-Stop Sleep Only",
+    shortLabel: "Pre-Stop Sleep",
     role: "Control Strategy",
     riskTag: "DROPS SLOW REQUESTS",
     tone: "warn",
-    plainEnglish: "Waits during preStop so kube-proxy stops sending new traffic, then hard-exits on SIGTERM without draining.",
-    whatHappensToUsers: "Fast requests finish during the sleep, but slow requests (18–20 s) are still killed when SIGTERM hits.",
+    plainEnglish:
+      "Pauses during the pre-stop hook so Kubernetes stops routing new traffic, then exits on SIGTERM without draining active work.",
+    whatHappensToUsers:
+      "Fast requests finish during the sleep window, but long-running jobs (14–20 s) are still cut off when SIGTERM hits.",
     usesSleep: true,
     usesDrain: false,
   },
   drain_then_exit: {
     id: "drain_then_exit",
-    label: "Drain Only (drain_then_exit)",
+    label: "Immediate Graceful Drain",
+    shortLabel: "Immediate Drain",
     role: "Treatment A",
     riskTag: "LATE-ARRIVAL RISK",
     tone: "info",
-    plainEnglish: "Skips the preStop sleep, stops accepting new connections immediately, and finishes requests already inside the pod.",
-    whatHappensToUsers: "Requests already started finish safely, but new requests arriving before Kubernetes removes the pod get rejected.",
+    plainEnglish:
+      "Skips the pre-stop pause, stops accepting new connections on SIGTERM, and waits for already-running requests to finish.",
+    whatHappensToUsers:
+      "Requests already inside the pod finish safely, but new traffic arriving before routing tables update can hit connection refusals.",
     usesSleep: false,
     usesDrain: true,
   },
   sleep_then_drain: {
     id: "sleep_then_drain",
-    label: "Sleep + Drain (sleep_then_drain)",
+    label: "Coordinated Sleep & Drain",
+    shortLabel: "Sleep & Drain",
     role: "Treatment B (Safest)",
     riskTag: "SAFEST · 0 DROPS",
     tone: "ok",
-    plainEnglish: "Sleeps for endpoint propagation, tells clients Connection: close, AND waits for every active request to finish.",
-    whatHappensToUsers: "Both fast and long requests complete cleanly with zero dropped responses while staying under the 60 s limit.",
+    plainEnglish:
+      "Waits during pre-stop for Kubernetes routing to clear, signals Connection: close, and drains every active request before exiting.",
+    whatHappensToUsers:
+      "Both short API calls and long-running jobs finish cleanly with zero dropped responses inside the 60-second handoff budget.",
     usesSleep: true,
     usesDrain: true,
   },
 };
+
+export function formatModeName(mode: string): string {
+  if (mode in MODE_GUIDE) {
+    return MODE_GUIDE[mode as ShutdownModeName].label;
+  }
+  return mode
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+export function formatModeShortName(mode: string): string {
+  if (mode in MODE_GUIDE) {
+    return MODE_GUIDE[mode as ShutdownModeName].shortLabel;
+  }
+  return formatModeName(mode);
+}
+
+export function formatProfileName(profile: string): string {
+  if (profile === "long_requests") return "Long-Running Requests";
+  if (profile === "short_api") return "Short API Calls";
+  return profile
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
 
 export interface PlainVerdict {
   headline: string;
@@ -638,6 +683,7 @@ export interface PlainVerdict {
 
 export function describeRunVerdict(run: RunRecord): PlainVerdict {
   const m = computeRunMetrics(run);
+  const modeLabel = formatModeName(run.assignment.assigned_mode);
   if (m.scheduled === 0) {
     return {
       headline: "NO TRAFFIC RECORDED",
@@ -648,7 +694,7 @@ export function describeRunVerdict(run: RunRecord): PlainVerdict {
   if (m.failed === 0 && m.unobserved === 0) {
     return {
       headline: `ALL ${m.completed} OF ${m.scheduled} REQUESTS SAVED`,
-      detail: `Zero users lost their request during the pod replacement under ${run.assignment.assigned_mode}.`,
+      detail: `Zero users lost their request during the pod replacement under ${modeLabel}.`,
       tone: "ok",
     };
   }
@@ -740,5 +786,160 @@ export function aggregateRunsTelemetry(runs: RunSummary[]): RunsTelemetryAggrega
     totalUnobserved,
     requestSurvivalRate: totalRequests > 0 ? totalCompleted / totalRequests : null,
     worstDropRun,
+  };
+}
+
+export interface StrategyBreakdownItem extends RunsTelemetryAggregate {
+  mode: string;
+  label: string;
+  shortLabel: string;
+}
+
+export function summarizeRunsByStrategy(runs: RunSummary[]): StrategyBreakdownItem[] {
+  const grouped = new Map<string, RunSummary[]>();
+  for (const r of runs) {
+    const list = grouped.get(r.assigned_mode);
+    if (list) list.push(r);
+    else grouped.set(r.assigned_mode, [r]);
+  }
+
+  const items: StrategyBreakdownItem[] = [];
+  for (const [mode, modeRuns] of grouped.entries()) {
+    const agg = aggregateRunsTelemetry(modeRuns);
+    items.push({
+      ...agg,
+      mode,
+      label: formatModeName(mode),
+      shortLabel: formatModeShortName(mode),
+    });
+  }
+
+  items.sort((a, b) => {
+    const aHas = a.scorableRuns > 0 ? 1 : 0;
+    const bHas = b.scorableRuns > 0 ? 1 : 0;
+    if (bHas !== aHas) return bHas - aHas;
+    const rateDiff = (b.zeroDropRate ?? -1) - (a.zeroDropRate ?? -1);
+    if (Math.abs(rateDiff) > 1e-9) return rateDiff;
+    const survDiff = (b.requestSurvivalRate ?? -1) - (a.requestSurvivalRate ?? -1);
+    if (Math.abs(survDiff) > 1e-9) return survDiff;
+    if (a.totalFailed !== b.totalFailed) return a.totalFailed - b.totalFailed;
+    return b.scorableRuns - a.scorableRuns;
+  });
+
+  return items;
+}
+
+export function pickBestStrategySummary(runs: RunSummary[]): StrategyBreakdownItem | null {
+  const ranked = summarizeRunsByStrategy(runs);
+  return ranked.find((item) => item.scorableRuns > 0) ?? ranked[0] ?? null;
+}
+
+export interface SandboxProfileArmStats extends StrategyBreakdownItem {
+  mode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit";
+  role: "control" | "treatment";
+}
+
+export interface SandboxProfileEvaluation {
+  profile: ProfileName;
+  profileLabel: string;
+  minRunsPerArm: number;
+  ready: boolean;
+  totalRuns: number;
+  arms: SandboxProfileArmStats[];
+  winnerMode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit" | null;
+  tiedCleanModes: ("prestop_sleep" | "sleep_then_drain" | "drain_then_exit")[];
+  headline: string;
+  detail: string;
+}
+
+const SANDBOX_BENCHMARK_ARMS: readonly {
+  mode: "prestop_sleep" | "sleep_then_drain" | "drain_then_exit";
+  role: "control" | "treatment";
+  tieRank: number;
+}[] = [
+  { mode: "prestop_sleep", role: "control", tieRank: 1 },
+  { mode: "sleep_then_drain", role: "treatment", tieRank: 3 },
+  { mode: "drain_then_exit", role: "treatment", tieRank: 2 },
+];
+
+export function evaluateSandboxProfile(
+  runs: RunSummary[],
+  profile: ProfileName,
+  minRunsPerArm = 2,
+): SandboxProfileEvaluation {
+  const profileRuns = runs.filter((r) => r.profile === profile);
+  const arms: SandboxProfileArmStats[] = SANDBOX_BENCHMARK_ARMS.map(({ mode, role }) => {
+    const modeRuns = profileRuns.filter((r) => r.assigned_mode === mode);
+    const agg = aggregateRunsTelemetry(modeRuns);
+    return {
+      ...agg,
+      mode,
+      role,
+      label: formatModeName(mode),
+      shortLabel: formatModeShortName(mode),
+    };
+  });
+
+  const totalRuns = arms.reduce((acc, a) => acc + a.scorableRuns, 0);
+  const ready = arms.every((a) => a.scorableRuns >= minRunsPerArm);
+  const profileLabel = formatProfileName(profile);
+
+  if (!ready) {
+    const missing = arms
+      .filter((a) => a.scorableRuns < minRunsPerArm)
+      .map((a) => `${a.shortLabel} (${a.scorableRuns}/${minRunsPerArm})`)
+      .join(", ");
+    return {
+      profile,
+      profileLabel,
+      minRunsPerArm,
+      ready: false,
+      totalRuns,
+      arms,
+      winnerMode: null,
+      tiedCleanModes: [],
+      headline: `Need at least ${minRunsPerArm} sandbox runs per strategy arm`,
+      detail: `Missing sample floor on ${profileLabel}: ${missing}. Click Run 9-Run Benchmark to execute 3 live HTTP/1.1 runs per arm.`,
+    };
+  }
+
+  const tieRankOf = (mode: string) =>
+    SANDBOX_BENCHMARK_ARMS.find((a) => a.mode === mode)?.tieRank ?? 0;
+
+  const ranked = [...arms].sort((a, b) => {
+    const rateDiff = (b.zeroDropRate ?? -1) - (a.zeroDropRate ?? -1);
+    if (Math.abs(rateDiff) > 1e-9) return rateDiff;
+    const survDiff = (b.requestSurvivalRate ?? -1) - (a.requestSurvivalRate ?? -1);
+    if (Math.abs(survDiff) > 1e-9) return survDiff;
+    if (a.totalFailed !== b.totalFailed) return a.totalFailed - b.totalFailed;
+    return tieRankOf(b.mode) - tieRankOf(a.mode);
+  });
+
+  const top = ranked[0];
+  const control = arms.find((a) => a.mode === "prestop_sleep") ?? ranked[ranked.length - 1];
+  const tiedCleanModes = arms
+    .filter((a) => a.zeroDropRate === 1 && a.totalFailed === 0 && a.totalUnobserved === 0)
+    .map((a) => a.mode);
+
+  const isCleanTie = tiedCleanModes.length > 1 && tiedCleanModes.includes(top.mode);
+  const headline = isCleanTie
+    ? `${top.label} selected (100% zero-drop with full pre-stop + drain protection)`
+    : `${top.label} leads ${profileLabel} at ${formatPct(top.zeroDropRate)} zero-drop`;
+
+  const detail = isCleanTie
+    ? `${tiedCleanModes.map(formatModeShortName).join(" and ")} all achieved 100.0% zero-drop across ${top.scorableRuns} runs each; ${top.label} is preferred because it guards against both endpoint lag and slow jobs.`
+    : `${top.label} completed ${top.totalCompleted}/${top.totalRequests} requests (${top.zeroDropRuns}/${top.scorableRuns} zero-drop runs) vs ${control.label} at ${formatPct(control.zeroDropRate)} (${control.totalFailed} dropped).`;
+
+  return {
+    profile,
+    profileLabel,
+    minRunsPerArm,
+    ready: true,
+    totalRuns,
+    arms,
+    winnerMode: top.mode,
+    tiedCleanModes,
+    headline,
+    detail,
   };
 }

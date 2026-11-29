@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
+  formatModeName,
+  formatProfileName,
   getDevHealth,
   getHealth,
   getManualFlags,
@@ -9,6 +12,7 @@ import {
   getSandboxRuns,
   triggerCompareAll,
   triggerSandboxRun,
+  updateManualFlags,
   type DevHealth,
   type Fetched,
   type HealthStatus,
@@ -17,6 +21,7 @@ import {
   type RunList,
   type RunRecord,
   type RunSummary,
+  type ShutdownModeName,
 } from "./api";
 import FeatureControlPanel from "./components/FeatureControlPanel";
 import ResultsPanel from "./components/ResultsPanel";
@@ -25,6 +30,7 @@ import RunsListPanel, { type CombinedRunItem } from "./components/RunsListPanel"
 import Sidebar, { type NavItemDef, type TabId } from "./components/Sidebar";
 import SystemGuidePanel from "./components/SystemGuidePanel";
 import TopBar from "./components/TopBar";
+import WelcomePage from "./components/WelcomePage";
 
 const POLL_INTERVAL_MS = 4000;
 
@@ -66,6 +72,7 @@ function summarizeRecord(record: RunRecord): RunSummary {
 }
 
 export default function App() {
+  const [inEngine, setInEngine] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("runs");
   const [autoPoll, setAutoPoll] = useState(true);
   const [health, setHealth] = useState<Fetched<HealthStatus> | null>(null);
@@ -93,10 +100,13 @@ export default function App() {
   });
 
   useEffect(() => {
-    document.title = TAB_TITLES[activeTab];
-  }, [activeTab]);
+    document.title = inEngine
+      ? TAB_TITLES[activeTab]
+      : "Dr Doom | Kubernetes Rollout Rehearsal Engine";
+  }, [inEngine, activeTab]);
 
   useEffect(() => {
+    if (!inEngine) return;
     const cleanups: (() => void)[] = [];
     TAB_IDS.forEach((tabId) => {
       const node = panelRefs.current[tabId];
@@ -106,7 +116,7 @@ export default function App() {
       cleanups.push(() => node.removeEventListener("beforematch", handler));
     });
     return () => cleanups.forEach((fn) => fn());
-  }, []);
+  }, [inEngine]);
 
   const refreshCore = useCallback(async () => {
     const [h, dh, rList, res, flagRes, sbRuns] = await Promise.all([
@@ -208,6 +218,60 @@ export default function App() {
     setActiveTab("detail");
   };
 
+  const runViewTransition = useCallback((update: () => void, focusSelector: string) => {
+    const shiftFocus = () => {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      document.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
+    };
+
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+    };
+
+    if (!doc.startViewTransition) {
+      flushSync(update);
+      shiftFocus();
+      return;
+    }
+
+    const transition = doc.startViewTransition(() => {
+      flushSync(update);
+    });
+    void transition.finished.finally(shiftFocus);
+  }, []);
+
+  const handleEnterEngine = useCallback(
+    (targetTab: TabId = "runs", preselectMode?: ShutdownModeName) => {
+      if (preselectMode) {
+        setFlags((prev) => ({
+          ...prev,
+          shutdown_mode: preselectMode,
+          revision: prev.revision + 1,
+          updated_at: new Date().toISOString(),
+        }));
+        if (devHealth?.ok) {
+          void updateManualFlags({ shutdown_mode: preselectMode }).then((res) => {
+            if (res.ok) {
+              setFlags((prev) => ({ ...prev, ...res.data }));
+            }
+          });
+        }
+      }
+
+      runViewTransition(() => {
+        setActiveTab(targetTab);
+        setInEngine(true);
+      }, "#main-content");
+    },
+    [devHealth, runViewTransition],
+  );
+
+  const handleOpenWelcome = useCallback(() => {
+    runViewTransition(() => {
+      setInEngine(false);
+    }, "#welcome-hero");
+  }, [runViewTransition]);
+
   const handleQuickSingle = async () => {
     if (!devHealth?.ok) {
       setActiveTab("switches");
@@ -227,7 +291,7 @@ export default function App() {
       setSelectedRunId(res.data.record.run_id);
       setGlobalNotice({
         tone: res.data.summary.requests_failed === 0 ? "ok" : "fail",
-        text: `Completed ${res.data.record.run_id} (${res.data.summary.assigned_mode}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
+        text: `Completed ${res.data.record.run_id} (${formatModeName(res.data.summary.assigned_mode)}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
       });
     } else if (res.status === 409) {
       setActiveTab("switches");
@@ -263,7 +327,7 @@ export default function App() {
       if (latest) setSelectedRunId(latest.run_id);
       setGlobalNotice({
         tone: "ok",
-        text: `4-mode comparison finished (${res.data.flags.profile}) — added 4 sandbox runs to the log.`,
+        text: `4-mode comparison finished (${formatProfileName(res.data.flags.profile)}) — added 4 sandbox runs to the log.`,
       });
     } else if (res.status === 409) {
       setActiveTab("switches");
@@ -303,6 +367,18 @@ export default function App() {
   const panelHiddenAttr = (id: TabId) =>
     activeTab === id ? undefined : ("until-found" as unknown as boolean);
 
+  if (!inEngine) {
+    return (
+      <WelcomePage
+        runs={combinedRuns}
+        results={results}
+        health={health}
+        devHealth={devHealth}
+        onEnterEngine={handleEnterEngine}
+      />
+    );
+  }
+
   return (
     <div className="ot-shell">
       <a href="#main-content" className="skip-link visually-hidden">
@@ -313,6 +389,7 @@ export default function App() {
         items={navItems}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        onOpenWelcome={handleOpenWelcome}
         health={health}
         devHealth={devHealth}
         flags={flags}
@@ -365,6 +442,7 @@ export default function App() {
               quickBusy={quickBusy}
               onInspectRun={handleInspectRun}
               onOpenSwitches={() => setActiveTab("switches")}
+              onOpenResults={() => setActiveTab("results")}
               onTriggerSingle={() => void handleQuickSingle()}
               onTriggerCompare={() => void handleQuickCompare()}
             />
@@ -414,7 +492,14 @@ export default function App() {
             aria-labelledby="tab-results"
             hidden={panelHiddenAttr("results")}
           >
-            <ResultsPanel results={results} onBackToRuns={() => setActiveTab("runs")} />
+            <ResultsPanel
+              runs={combinedRuns}
+              results={results}
+              devHealth={devHealth}
+              onBackToRuns={() => setActiveTab("runs")}
+              onInspectRun={handleInspectRun}
+              onSandboxRunCreated={handleSandboxRunCreated}
+            />
           </div>
 
           <div

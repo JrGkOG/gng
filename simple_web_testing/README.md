@@ -6,18 +6,21 @@
 
 ## What's Inside
 
-1. **Feature Switches (`FeatureControlPanel.tsx` + `dev_server.py`)**
+1. **Welcome Page (`WelcomePage.tsx`)**
+   - Full-viewport Obsidian blueprint launch screen featuring the interactive HTTP request particle canvas, ticking pod drain countdown, hexagonal pod emblem, live telemetry ticker backed strictly by real loaded runs, illustrative pod-demise race diagram, 4-stage pipeline, interactive 3-strategy cards (each able to jump directly into Feature Switches with that strategy preselected), and Flagsmith Track 01 overview.
+   - Clicking **ENTER THE ENGINE ->** (or pressing `Enter`) smoothly transitions into the dashboard via the View Transitions API (`document.startViewTransition` with graceful fallback and programmatic focus routing). Clicking the **Dr Doom** brand block in the sidebar returns to the Welcome Page anytime.
+2. **Feature Switches (`FeatureControlPanel.tsx` + `dev_server.py`)**
    - Real manual kill switch (`rehearsals_enabled` ON/OFF) — turning it OFF blocks single, 4-mode, and batch runs with HTTP `409 gate_disabled`.
    - 4-way shutdown strategy switch (`none`, `prestop_sleep`, `drain_then_exit`, `sleep_then_drain`), profile selector (`long_requests` / `short_api`), and PreStop Sleep / Drain Timeout sliders.
-   - Adjustable **Synthetic Users & Virtual Load** controls (`4–100` virtual users/requests, `1–64` concurrent HTTP/1.1 sockets, `0–80%` slow-job mix, plus quick presets) and a **Multi-Identity Traffic Split Simulator** (`POST /dev-api/simulate-batch` for `3–15` distinct synthetic identities across all 3 experiment arms).
+   - Adjustable **Synthetic Users & Virtual Load** controls (`4–100` virtual users/requests, `1–64` concurrent HTTP/1.1 sockets, `0–80%` slow-job mix, plus quick presets) and a **Multi-Identity Traffic Split Simulator** (`POST /dev-api/simulate-batch` for `3–15` distinct synthetic identities across all 3 experiment arms, using sandbox seed range `900001+`).
    - One-click **Run Live Rollout** and **Compare All 4 Modes Side-by-Side** running Area A's real local aiohttp `SampleServiceController` (time-scaled, zero Flagsmith keys).
-2. **Runs List (`RunsListPanel.tsx`)**
+3. **Runs List (`RunsListPanel.tsx`)**
    - 4 Obsidian Telemetry KPI blocks (Total Runs Loaded, Zero-Drop Pass Rate, Request Survival, Worst Single-Run Drop), strategy/source filters, search, and 2-column run telemetry cards.
-3. **Run Detail (`RunDetailPanel.tsx`)**
+4. **Run Detail (`RunDetailPanel.tsx`)**
    - 6-up telemetry metric strip, plain-English verdict banner, Pod Orchestration Status, synchronized Rollout & Request Gantt Timeline, clickable In-Flight Request Status Glyphs with an inline Request Inspector, and collapsible engineering disclosures (`<details>`).
-4. **Strategy Results (`ResultsPanel.tsx`)**
+5. **Strategy Results (`ResultsPanel.tsx`)**
    - Plain-English guardrail glossary, winner/decision hero banner, 3-column strategy comparison cards with shutdown phase chips, and a collapsible 14-column C06 §7 statistical & exclusions breakdown.
-5. **System & API (`SystemGuidePanel.tsx`)**
+6. **System & API (`SystemGuidePanel.tsx`)**
    - Plain-English architecture overview, live `:8000` & `:8001` endpoint telemetry, `POST /api/v1/runs` `501` read-only contract check, team areas matrix, and copy-paste local commands.
 
 ## How to Run Locally

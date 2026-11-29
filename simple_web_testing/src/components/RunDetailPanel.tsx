@@ -6,8 +6,11 @@ import {
   computeRolloutClocks,
   computeRunMetrics,
   describeRunVerdict,
+  formatModeName,
+  formatModeShortName,
   formatMs,
   formatPct,
+  formatProfileName,
   requestDurationMs,
   type Fetched,
   type RequestEvent,
@@ -148,8 +151,10 @@ export default function RunDetailPanel({
             <h1 className="ot-page-title">Run Lifecycle</h1>
             {record && (
               <>
-                <span className="ot-badge ot-badge-sky">{record.assignment.assigned_mode}</span>
-                <span className="ot-badge">{record.profile}</span>
+                <span className="ot-badge ot-badge-sky">
+                  {formatModeName(record.assignment.assigned_mode)}
+                </span>
+                <span className="ot-badge">{formatProfileName(record.profile)}</span>
               </>
             )}
             {metrics && (
@@ -195,7 +200,7 @@ export default function RunDetailPanel({
             ) : (
               runs.map((r) => (
                 <option key={r.run_id} value={r.run_id}>
-                  {r.run_id} ({r.assigned_mode})
+                  {r.run_id} ({formatModeShortName(r.assigned_mode)})
                 </option>
               ))
             )}

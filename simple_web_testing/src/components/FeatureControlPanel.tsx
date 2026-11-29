@@ -4,7 +4,10 @@ import {
   MODE_GUIDE,
   SYNTHETIC_LOAD_PRESETS,
   describeRunVerdict,
+  formatModeName,
+  formatModeShortName,
   formatPct,
+  formatProfileName,
   triggerCompareAll,
   triggerSandboxRun,
   triggerSimulateBatch,
@@ -116,8 +119,8 @@ export default function FeatureControlPanel({
       setStatusBanner({
         tone: res.data.rehearsals_enabled ? "info" : "warn",
         text: res.data.rehearsals_enabled
-          ? `Saved rev ${res.data.revision}: ${res.data.shutdown_mode} · ${res.data.synthetic_users} users (c=${res.data.concurrency}, ${res.data.slow_request_pct}% slow).`
-          : `Kill switch OFF (rev ${res.data.revision}): new rollouts are blocked with HTTP 409 gate_disabled.`,
+          ? `Saved rev ${res.data.revision}: ${formatModeName(res.data.shutdown_mode)} · ${res.data.synthetic_users} users (c=${res.data.concurrency}, ${res.data.slow_request_pct}% slow).`
+          : `Kill switch OFF (rev ${res.data.revision}): new rollouts are blocked with HTTP 409.`,
       });
     } else {
       setStatusBanner({ tone: "fail", text: `Failed to save switch: ${res.error}` });
@@ -135,7 +138,7 @@ export default function FeatureControlPanel({
     setBusyAction("single");
     setStatusBanner({
       tone: "info",
-      text: `Executing local HTTP/1.1 rollout (${flags.synthetic_users} synthetic users, c=${flags.concurrency}) under ${flags.shutdown_mode}...`,
+      text: `Executing local HTTP/1.1 rollout (${flags.synthetic_users} synthetic users, c=${flags.concurrency}) under ${formatModeName(flags.shutdown_mode)}...`,
     });
     const res = await triggerSandboxRun(108);
     setBusyAction(null);
@@ -146,7 +149,7 @@ export default function FeatureControlPanel({
       const s = res.data.summary;
       setStatusBanner({
         tone: s.requests_failed === 0 && s.requests_unobserved === 0 ? "ok" : "fail",
-        text: `Completed (${s.assigned_mode}): ${s.requests_completed}/${s.requests_total} saved, ${s.requests_failed} dropped, ${s.requests_unobserved} unobserved.`,
+        text: `Completed (${formatModeName(s.assigned_mode)}): ${s.requests_completed}/${s.requests_total} saved, ${s.requests_failed} dropped, ${s.requests_unobserved} unobserved.`,
       });
     } else if (res.status === 409) {
       setStatusBanner({
@@ -177,7 +180,7 @@ export default function FeatureControlPanel({
     setBusyAction("compare");
     setStatusBanner({
       tone: "info",
-      text: `Replaying identical ${flags.synthetic_users}-user ${flags.profile} workload across all 4 strategies...`,
+      text: `Replaying identical ${flags.synthetic_users}-user ${formatProfileName(flags.profile)} workload across all 4 strategies...`,
     });
     const res = await triggerCompareAll(108);
     setBusyAction(null);
@@ -191,7 +194,7 @@ export default function FeatureControlPanel({
       const broken = res.data.comparisons.find((c) => c.mode === "none")?.summary;
       setStatusBanner({
         tone: "ok",
-        text: `4-mode matrix complete (${flags.synthetic_users} users each): none dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}; sleep_then_drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
+        text: `4-mode matrix complete (${flags.synthetic_users} users each): Immediate Exit dropped ${broken?.requests_failed ?? 0}/${broken?.requests_total ?? 0}; Coordinated Sleep & Drain saved ${safest?.requests_completed ?? 0}/${safest?.requests_total ?? 0}.`,
       });
     } else if (res.status === 409) {
       setStatusBanner({
@@ -219,7 +222,7 @@ export default function FeatureControlPanel({
       tone: "info",
       text: `Simulating ${batchSize} distinct virtual identities (${flags.synthetic_users} reqs each) across 3 experiment arms...`,
     });
-    const res = await triggerSimulateBatch(batchSize, 1001);
+    const res = await triggerSimulateBatch(batchSize, 900001);
     setBusyAction(null);
     if (res.ok) {
       onFlagsChanged({ ...flags, ...res.data.flags });
@@ -334,9 +337,7 @@ export default function FeatureControlPanel({
         <div className="ot-settings-section">
           <div className="ot-setting-row">
             <div className="ot-setting-copy">
-              <h2 className="ot-setting-title">
-                Execution Gate <code className="ot-code-inline">rehearsals_enabled</code>
-              </h2>
+              <h2 className="ot-setting-title">Rehearsals Kill Switch</h2>
               <p id={killHelpId} className="ot-setting-desc">
                 {flags.rehearsals_enabled
                   ? "Enabled — local rollout tests and synthetic batches run normally. Flip off to verify HTTP 409 refusal."
@@ -372,7 +373,7 @@ export default function FeatureControlPanel({
         {/* Section 2: Shutdown Strategy 2x2 Grid */}
         <div className="ot-settings-section">
           <fieldset className="ot-fieldset">
-            <legend className="ot-label-upper">Shutdown Strategy (shutdown_mode)</legend>
+            <legend className="ot-label-upper">Shutdown Strategy</legend>
             <div className="ot-mode-grid">
               {MODE_ORDER.map((modeId) => {
                 const info = MODE_GUIDE[modeId];
@@ -394,10 +395,16 @@ export default function FeatureControlPanel({
                       className="visually-hidden"
                     />
                     <div className="ot-mode-card-head">
-                      <span className="ot-radio-label mono">{modeId}</span>
+                      <span className="ot-radio-label">{info.label}</span>
                       <span className={`ot-badge ot-badge-${info.tone}`}>{info.role}</span>
                     </div>
                     <p className="ot-setting-desc">{info.plainEnglish}</p>
+                    <p className="ot-hint" style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>
+                      <strong style={{ color: "var(--text-secondary)", fontWeight: 500 }}>
+                        User impact:
+                      </strong>{" "}
+                      {info.whatHappensToUsers}
+                    </p>
                   </label>
                 );
               })}
@@ -508,7 +515,7 @@ export default function FeatureControlPanel({
                 onChange={(e) => void applyPatch({ slow_request_pct: Number(e.target.value) })}
               />
               <p id={slowPctHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
-                Share of virtual users running long 14–20 s jobs (long_requests) or slow tails.
+                Share of virtual users running long 14–20 s jobs or slow request tails.
               </p>
             </div>
           </div>
@@ -524,15 +531,15 @@ export default function FeatureControlPanel({
                   [
                     {
                       id: "long_requests" as ProfileName,
-                      title: "long_requests",
+                      title: "Long-Running Requests",
                       meta: "up to 20 s jobs",
-                      desc: "Sharpest contrast: slow requests drop under none & prestop_sleep, survive sleep_then_drain.",
+                      desc: "Sharpest contrast: long jobs drop under Immediate Exit and Pre-Stop Sleep, and survive under Coordinated Sleep & Drain.",
                     },
                     {
                       id: "short_api" as ProfileName,
-                      title: "short_api",
+                      title: "Short API Calls",
                       meta: "150–450 ms",
-                      desc: "Fast JSON calls: none & drain_then_exit risk resets while prestop_sleep & sleep_then_drain stay clean.",
+                      desc: "Fast JSON calls: Immediate Exit and Immediate Drain risk connection resets while Pre-Stop Sleep and Coordinated Sleep & Drain stay clean.",
                     },
                   ] as const
                 ).map((item) => {
@@ -554,7 +561,7 @@ export default function FeatureControlPanel({
                         className="visually-hidden"
                       />
                       <div className="ot-mode-card-head">
-                        <span className="ot-radio-label mono">{item.title}</span>
+                        <span className="ot-radio-label">{item.title}</span>
                         <span className="ot-badge">{item.meta}</span>
                       </div>
                       <p className="ot-setting-desc">{item.desc}</p>
@@ -569,7 +576,7 @@ export default function FeatureControlPanel({
               <div style={{ display: "grid", gap: "10px" }}>
                 <div className="ot-slider-box">
                   <div className="ot-slider-head">
-                    <label htmlFor={sleepId}>PreStop Sleep Window (0–15 s)</label>
+                    <label htmlFor={sleepId}>Pre-Stop Sleep Window (0–15 s)</label>
                     <span className="ot-badge ot-badge-sky">{flags.prestop_sleep_seconds} s</span>
                   </div>
                   <input
@@ -592,7 +599,7 @@ export default function FeatureControlPanel({
                   <p id={sleepHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
                     {activeGuide.usesSleep
                       ? "Waits for EndpointSlice removal before SIGTERM arrives."
-                      : `Not used by ${flags.shutdown_mode}.`}
+                      : `Not used by ${formatModeName(flags.shutdown_mode)}.`}
                   </p>
                 </div>
 
@@ -621,7 +628,7 @@ export default function FeatureControlPanel({
                   <p id={drainHelpId} className="ot-hint" style={{ fontSize: "11.5px" }}>
                     {activeGuide.usesDrain
                       ? "Sends Connection: close and waits for in-flight HTTP/1.1 work."
-                      : `Not used by ${flags.shutdown_mode}.`}
+                      : `Not used by ${formatModeName(flags.shutdown_mode)}.`}
                   </p>
                 </div>
               </div>
@@ -635,10 +642,9 @@ export default function FeatureControlPanel({
             <div className="ot-setting-copy">
               <h2 className="ot-setting-title">Multi-Identity Traffic Split Simulator</h2>
               <p className="ot-setting-desc">
-                Run a batch of distinct synthetic identities (<code className="ot-code-inline">sandbox-user-001</code>
-                …) evenly across the 3 experiment arms (<code className="ot-code-inline">prestop_sleep</code>,{" "}
-                <code className="ot-code-inline">sleep_then_drain</code>,{" "}
-                <code className="ot-code-inline">drain_then_exit</code>) locally.
+                Run a batch of distinct synthetic identities evenly across the 3 experiment arms
+                (Pre-Stop Sleep Only, Coordinated Sleep &amp; Drain, and Immediate Graceful Drain)
+                locally.
               </p>
             </div>
 
@@ -710,7 +716,9 @@ export default function FeatureControlPanel({
                 className="ot-btn ot-btn-primary"
                 disabled={busyAction !== null}
               >
-                {busyAction === "single" ? "Running..." : `Run (${flags.shutdown_mode})`}
+                {busyAction === "single"
+                  ? "Running..."
+                  : `Run (${formatModeShortName(flags.shutdown_mode)})`}
               </button>
             </div>
           </div>
@@ -776,8 +784,8 @@ export default function FeatureControlPanel({
                   className={`ot-strategy-col ${clean ? "is-winner" : ""}`}
                 >
                   <div className="ot-card-head">
-                    <span className="mono" style={{ fontWeight: 600, fontSize: "14px" }}>
-                      {arm}
+                    <span style={{ fontWeight: 600, fontSize: "14px", color: "var(--text-strong)" }}>
+                      {formatModeName(arm)}
                     </span>
                     <span className={`ot-badge ${clean ? "ot-badge-ok" : "ot-badge-fail"}`}>
                       {s.zero_drop_runs}/{s.identities} clean
@@ -818,7 +826,8 @@ export default function FeatureControlPanel({
         <section className="ot-log-panel" aria-labelledby="compare-all-heading">
           <div className="ot-log-panel-head">
             <span id="compare-all-heading" className="ot-label-upper">
-              Live 4-Mode Comparison ({flags.synthetic_users} users · {flags.profile})
+              Live 4-Mode Comparison ({flags.synthetic_users} users ·{" "}
+              {formatProfileName(flags.profile)})
             </span>
             <span className="ot-badge ot-badge-sky">local dev sandbox · synthetic</span>
           </div>
@@ -848,7 +857,7 @@ export default function FeatureControlPanel({
                       {zeroDrops ? "✓" : "!"}
                     </div>
                     <div className="ot-run-meta">
-                      <span className="ot-run-id-text">{row.mode}</span>
+                      <span className="ot-run-id-text">{guide.label}</span>
                       <span className="ot-run-sub-line">{guide.role}</span>
                     </div>
                   </div>

@@ -10,18 +10,24 @@ import {
   computeRunMetrics,
   conversionRate,
   describeRunVerdict,
+  evaluateSandboxProfile,
   excludedTotal,
   formatLiftInterval,
+  formatModeName,
+  formatModeShortName,
   formatMs,
   formatPct,
+  formatProfileName,
   getDevHealth,
   getHealth,
   getManualFlags,
   getResults,
   getRun,
   getRuns,
+  pickBestStrategySummary,
   probeStartRun,
   requestDurationMs,
+  summarizeRunsByStrategy,
   triggerCompareAll,
   triggerSandboxRun,
   triggerSimulateBatch,
@@ -29,6 +35,7 @@ import {
   type ArmResult,
   type Results,
   type RunRecord,
+  type RunSummary,
 } from "./api";
 
 const sampleRun: RunRecord = {
@@ -518,12 +525,115 @@ describe("FastAPI v1 client helpers", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const res = await triggerSimulateBatch(6, 1001);
+    const res = await triggerSimulateBatch(6, 900001);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.data.synthetic).toBe(true);
       expect(res.data.identity_count).toBe(6);
       expect(res.data.arms.sleep_then_drain.zero_drop_runs).toBe(2);
     }
+  });
+
+  it("formats strategy/profile display names without underscores and ranks best overall strategy", () => {
+    expect(formatModeName("none")).toBe("Immediate Exit");
+    expect(formatModeName("prestop_sleep")).toBe("Pre-Stop Sleep Only");
+    expect(formatModeName("drain_then_exit")).toBe("Immediate Graceful Drain");
+    expect(formatModeName("sleep_then_drain")).toBe("Coordinated Sleep & Drain");
+    expect(formatModeShortName("sleep_then_drain")).toBe("Sleep & Drain");
+    expect(formatProfileName("long_requests")).toBe("Long-Running Requests");
+    expect(formatProfileName("short_api")).toBe("Short API Calls");
+
+    const runs: RunSummary[] = [
+      {
+        run_id: "r-none",
+        state: "completed",
+        profile: "long_requests",
+        synthetic: true,
+        assigned_mode: "none",
+        requests_total: 24,
+        requests_completed: 6,
+        requests_failed: 18,
+        requests_unobserved: 0,
+      },
+      {
+        run_id: "r-sleep-1",
+        state: "completed",
+        profile: "long_requests",
+        synthetic: true,
+        assigned_mode: "sleep_then_drain",
+        requests_total: 24,
+        requests_completed: 24,
+        requests_failed: 0,
+        requests_unobserved: 0,
+      },
+      {
+        run_id: "r-sleep-2",
+        state: "completed",
+        profile: "short_api",
+        synthetic: true,
+        assigned_mode: "sleep_then_drain",
+        requests_total: 24,
+        requests_completed: 24,
+        requests_failed: 0,
+        requests_unobserved: 0,
+      },
+      {
+        run_id: "r-drain",
+        state: "completed",
+        profile: "long_requests",
+        synthetic: true,
+        assigned_mode: "drain_then_exit",
+        requests_total: 24,
+        requests_completed: 20,
+        requests_failed: 4,
+        requests_unobserved: 0,
+      },
+    ];
+
+    const ranked = summarizeRunsByStrategy(runs);
+    expect(ranked.map((r) => r.mode)).toEqual(["sleep_then_drain", "drain_then_exit", "none"]);
+
+    const best = pickBestStrategySummary(runs);
+    expect(best?.mode).toBe("sleep_then_drain");
+    expect(best?.label).toBe("Coordinated Sleep & Drain");
+    expect(best?.zeroDropRate).toBe(1);
+    expect(best?.requestSurvivalRate).toBe(1);
+    expect(best?.totalFailed).toBe(0);
+
+    // evaluateSandboxProfile requires minRunsPerArm (default 2) per arm before selecting a winner.
+    const notReady = evaluateSandboxProfile(runs, "short_api", 2);
+    expect(notReady.ready).toBe(false);
+    expect(notReady.winnerMode).toBeNull();
+
+    const fullShortRuns: RunSummary[] = [
+      ...["prestop_sleep", "sleep_then_drain", "drain_then_exit"].flatMap((mode, idx) => [
+        {
+          run_id: `short-${mode}-1`,
+          state: "completed" as const,
+          profile: "short_api",
+          synthetic: true,
+          assigned_mode: mode,
+          requests_total: 24,
+          requests_completed: idx === 2 ? 22 : 24,
+          requests_failed: idx === 2 ? 2 : 0,
+          requests_unobserved: 0,
+        },
+        {
+          run_id: `short-${mode}-2`,
+          state: "completed" as const,
+          profile: "short_api",
+          synthetic: true,
+          assigned_mode: mode,
+          requests_total: 24,
+          requests_completed: idx === 2 ? 21 : 24,
+          requests_failed: idx === 2 ? 3 : 0,
+          requests_unobserved: 0,
+        },
+      ]),
+    ];
+    const shortReady = evaluateSandboxProfile(fullShortRuns, "short_api", 2);
+    expect(shortReady.ready).toBe(true);
+    expect(shortReady.winnerMode).toBe("sleep_then_drain");
+    expect(shortReady.tiedCleanModes).toEqual(["prestop_sleep", "sleep_then_drain"]);
   });
 });

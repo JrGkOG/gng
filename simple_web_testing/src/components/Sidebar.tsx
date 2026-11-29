@@ -13,6 +13,7 @@ interface SidebarProps {
   items: NavItemDef[];
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
+  onOpenWelcome: () => void;
   health: Fetched<HealthStatus> | null;
   devHealth: Fetched<DevHealth> | null;
   flags: ManualFlagState;
@@ -78,6 +79,7 @@ export default function Sidebar({
   items,
   activeTab,
   onSelectTab,
+  onOpenWelcome,
   health,
   devHealth,
   flags,
@@ -103,7 +105,12 @@ export default function Sidebar({
   return (
     <aside className="ot-sidebar" aria-label="Primary navigation">
       <div className="ot-sidebar-top">
-        <div className="ot-sidebar-brand">
+        <button
+          type="button"
+          className="ot-sidebar-brand ot-sidebar-brand-btn"
+          onClick={onOpenWelcome}
+          title="Back to Welcome Page"
+        >
           <div className="ot-brand-icon" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 20 20" fill="none">
               <path
@@ -119,7 +126,7 @@ export default function Sidebar({
             <span className="ot-brand-name">Dr Doom</span>
             <span className="ot-brand-sub">Kubernetes Replay Engine</span>
           </div>
-        </div>
+        </button>
 
         <div className="ot-sidebar-section">
           <div className="ot-sidebar-heading">Diagnostics &amp; Replay</div>

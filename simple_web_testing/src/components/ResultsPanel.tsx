@@ -1,20 +1,36 @@
+import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   MODE_GUIDE,
   REASON_LABELS,
+  aggregateRunsTelemetry,
   conversionRate,
+  evaluateSandboxProfile,
   excludedTotal,
   formatLiftInterval,
+  formatModeName,
   formatPct,
+  formatProfileName,
+  summarizeRunsByStrategy,
+  triggerSimulateBatch,
+  type DevHealth,
   type EnvironmentResult,
   type Fetched,
+  type ProfileName,
   type Results,
+  type RunRecord,
+  type SandboxProfileEvaluation,
   type ShutdownModeName,
 } from "../api";
+import type { CombinedRunItem } from "./RunsListPanel";
 
 interface ResultsPanelProps {
+  runs: CombinedRunItem[];
   results: Fetched<Results> | null;
+  devHealth: Fetched<DevHealth> | null;
   onBackToRuns: () => void;
+  onInspectRun: (runId: string) => void;
+  onSandboxRunCreated: (record: RunRecord) => void;
 }
 
 const colLabel = (label: string): CSSProperties =>
@@ -109,10 +125,10 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                 }`}
                 aria-hidden="true"
               />
-              {selected ? `SELECTED: ${selected.toUpperCase()}` : "NO WINNER SELECTED"}
+              {selected ? `SELECTED: ${formatModeName(selected).toUpperCase()}` : "NO WINNER SELECTED"}
             </span>
             <span className="ot-badge">
-              {env.environment} · {env.profile}
+              {env.environment} · {formatProfileName(env.profile)}
             </span>
           </div>
 
@@ -184,7 +200,6 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                     <div>
                       <span className="ot-label-upper">Strategy 0{idx + 1}</span>
                       <h3
-                        className="mono"
                         style={{
                           margin: "4px 0 2px",
                           fontSize: "15px",
@@ -192,7 +207,7 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                           color: "var(--text-strong)",
                         }}
                       >
-                        {arm.mode}
+                        {formatModeName(arm.mode)}
                       </h3>
                       <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
                         {guide ? guide.role : arm.role}
@@ -393,8 +408,256 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
   );
 }
 
-export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProps) {
+function SandboxProfileSection({
+  evalData,
+  busy,
+  bridgeOnline,
+  onRunBenchmark,
+}: {
+  evalData: SandboxProfileEvaluation;
+  busy: boolean;
+  bridgeOnline: boolean;
+  onRunBenchmark: (profile: ProfileName) => void;
+}) {
+  const heroTone = evalData.winnerMode ? "ok" : "warn";
+  const winnerArm = evalData.arms.find((a) => a.mode === evalData.winnerMode) ?? null;
+
+  return (
+    <section
+      style={{ display: "grid", gap: "16px" }}
+      aria-labelledby={`sandbox-eval-${evalData.profile}`}
+    >
+      <div className={`ot-hero-decision tone-${heroTone}`}>
+        <div style={{ display: "grid", gap: "10px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+            <span className={`ot-badge ${evalData.winnerMode ? "ot-badge-ok" : "ot-badge-warn"}`}>
+              <span
+                className={`ot-status-pip ${evalData.winnerMode ? "" : "is-warn"}`}
+                aria-hidden="true"
+              />
+              {evalData.winnerMode
+                ? `SANDBOX WINNER: ${formatModeName(evalData.winnerMode).toUpperCase()}`
+                : "NEED MORE SANDBOX RUNS"}
+            </span>
+            <span className="ot-badge ot-badge-sky">{evalData.profileLabel}</span>
+            <span className="ot-badge">LOCAL SANDBOX · SYNTHETIC</span>
+          </div>
+
+          <h2
+            id={`sandbox-eval-${evalData.profile}`}
+            className="ot-card-title"
+            style={{ fontSize: "17px" }}
+          >
+            {evalData.headline}
+          </h2>
+          <p className="ot-hint">{evalData.detail}</p>
+        </div>
+
+        <div style={{ display: "grid", gap: "10px", justifyItems: "end" }}>
+          <div className="ot-hero-boxes" style={{ inlineSize: "100%" }}>
+            <div className="ot-hero-mini">
+              <span className="ot-label-upper">Evaluated Runs</span>
+              <span className="mono" style={{ fontSize: "20px", fontWeight: 600 }}>
+                {evalData.totalRuns}
+              </span>
+              <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                floor: {evalData.minRunsPerArm}+ / arm
+              </span>
+            </div>
+
+            <div className="ot-hero-mini">
+              <span className="ot-label-upper">Winner Survival</span>
+              <span
+                className="mono"
+                style={{
+                  fontSize: "20px",
+                  fontWeight: 600,
+                  color: winnerArm && winnerArm.totalFailed === 0 ? "var(--emerald)" : undefined,
+                }}
+              >
+                {winnerArm ? formatPct(winnerArm.requestSurvivalRate) : "—"}
+              </span>
+              <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                {winnerArm
+                  ? `${winnerArm.zeroDropRuns}/${winnerArm.scorableRuns} zero-drop`
+                  : "pending runs"}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className={`ot-btn ot-btn-sm ${evalData.winnerMode ? "" : "ot-btn-primary"}`}
+            disabled={busy || !bridgeOnline}
+            onClick={() => onRunBenchmark(evalData.profile)}
+          >
+            {busy
+              ? `Running 9 ${evalData.profileLabel} runs...`
+              : `Run 9-Run Benchmark (${evalData.profileLabel})`}
+          </button>
+        </div>
+      </div>
+
+      <div className="ot-strategy-matrix">
+        {evalData.arms.map((arm, idx) => {
+          const guide = MODE_GUIDE[arm.mode];
+          const isWinner = evalData.winnerMode === arm.mode;
+          const clean = arm.scorableRuns > 0 && arm.totalFailed === 0 && arm.totalUnobserved === 0;
+
+          return (
+            <article
+              key={`${evalData.profile}-${arm.mode}`}
+              className={`ot-strategy-col ${isWinner ? "is-winner" : ""}`}
+            >
+              <div className="ot-card-head">
+                <div>
+                  <span className="ot-label-upper">Strategy 0{idx + 1}</span>
+                  <h3
+                    style={{
+                      margin: "4px 0 2px",
+                      fontSize: "15px",
+                      fontWeight: 600,
+                      color: "var(--text-strong)",
+                    }}
+                  >
+                    {guide.label}
+                  </h3>
+                  <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>{guide.role}</span>
+                </div>
+                <span
+                  className={`ot-badge ${
+                    isWinner ? "ot-badge-ok" : arm.totalFailed > 0 ? "ot-badge-fail" : "ot-badge-sky"
+                  }`}
+                >
+                  {isWinner ? "SANDBOX WINNER" : arm.role.toUpperCase()}
+                </span>
+              </div>
+
+              <div className="ot-strategy-kpis">
+                <div className="ot-col-metric">
+                  <span className="ot-col-metric-label">Zero-Drop Rate</span>
+                  <span
+                    className={`ot-kpi-figure ${clean ? "tone-ok" : arm.totalFailed > 0 ? "tone-fail" : ""}`}
+                    style={{ fontSize: "20px" }}
+                  >
+                    {arm.scorableRuns > 0 ? formatPct(arm.zeroDropRate) : "—"}
+                  </span>
+                  <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+                    {arm.zeroDropRuns}/{arm.scorableRuns} clean runs
+                  </span>
+                </div>
+
+                <div className="ot-col-metric">
+                  <span className="ot-col-metric-label">Request Survival</span>
+                  <span
+                    className={`ot-kpi-figure ${clean ? "tone-ok" : ""}`}
+                    style={{ fontSize: "20px" }}
+                  >
+                    {arm.totalRequests > 0 ? formatPct(arm.requestSurvivalRate) : "—"}
+                  </span>
+                  <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+                    {arm.totalCompleted}/{arm.totalRequests} ok · {arm.totalFailed} dropped
+                  </span>
+                </div>
+              </div>
+
+              <LifecycleChips mode={arm.mode} />
+
+              <div style={{ display: "grid", gap: "6px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: "11px",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <span>Observed Drop Profile</span>
+                  <span className="mono">{arm.totalFailed} dropped</span>
+                </div>
+                <LossTrendSvg rate={arm.zeroDropRate} isWinner={isWinner} />
+              </div>
+
+              <p
+                className="ot-hint"
+                style={{
+                  fontSize: "12px",
+                  paddingBlockStart: "10px",
+                  borderBlockStart: "1px solid var(--border-subtle)",
+                }}
+              >
+                {guide.plainEnglish}
+              </p>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export default function ResultsPanel({
+  runs,
+  results,
+  devHealth,
+  onBackToRuns,
+  onInspectRun,
+  onSandboxRunCreated,
+}: ResultsPanelProps) {
   const data = results?.ok ? results.data : null;
+  const bridgeOnline = devHealth?.ok === true;
+  const [busyProfile, setBusyProfile] = useState<ProfileName | null>(null);
+  const [benchNotice, setBenchNotice] = useState<{
+    tone: "ok" | "warn" | "fail" | "info";
+    text: string;
+  } | null>(null);
+
+  const allAgg = useMemo(() => aggregateRunsTelemetry(runs), [runs]);
+  const strategyRows = useMemo(() => summarizeRunsByStrategy(runs), [runs]);
+  const longEval = useMemo(() => evaluateSandboxProfile(runs, "long_requests", 2), [runs]);
+  const shortEval = useMemo(() => evaluateSandboxProfile(runs, "short_api", 2), [runs]);
+  const sandboxCount = useMemo(
+    () => runs.filter((r) => r.origin === "dev_sandbox").length,
+    [runs],
+  );
+  const sharedCount = runs.length - sandboxCount;
+  const overallZeroDropPct =
+    allAgg.zeroDropRate !== null ? Math.round(allAgg.zeroDropRate * 100) : 0;
+
+  const handleRunProfileBenchmark = async (profile: ProfileName) => {
+    if (!bridgeOnline) {
+      setBenchNotice({
+        tone: "warn",
+        text: "Sandbox bridge (:8001) is offline. Start it via `make -C simple_web_testing simpleUI`.",
+      });
+      return;
+    }
+    setBusyProfile(profile);
+    setBenchNotice({
+      tone: "info",
+      text: `Running 9 live HTTP/1.1 sandbox rollouts (3 per strategy arm) for ${formatProfileName(profile)}...`,
+    });
+    const seedStart = profile === "short_api" ? 910001 : 900001;
+    const res = await triggerSimulateBatch(9, seedStart, profile);
+    setBusyProfile(null);
+    if (res.ok) {
+      res.data.runs.forEach((row) => onSandboxRunCreated(row.record));
+      setBenchNotice({
+        tone: "ok",
+        text: `Completed 9-run ${formatProfileName(profile)} benchmark (${res.data.batch_id}) across all 3 arms — winner updated live.`,
+      });
+    } else if (res.status === 409) {
+      setBenchNotice({
+        tone: "warn",
+        text: `Blocked by Rehearsals Kill Switch (HTTP 409): ${res.error}`,
+      });
+    } else {
+      setBenchNotice({
+        tone: "fail",
+        text: `Benchmark failed (${res.status ?? "offline"}): ${res.error}`,
+      });
+    }
+  };
 
   const handleDownload = () => {
     if (!data) return;
@@ -432,10 +695,10 @@ export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProp
               </li>
             </ol>
           </nav>
-          <h1 className="ot-page-title">Strategy Evaluation &amp; Rollout Benchmark Matrix</h1>
+          <h1 className="ot-page-title">Strategy Evaluation &amp; Full Breakdown</h1>
           <p className="ot-page-sub">
-            Comparing termination patterns under Flagsmith assignment, 60 s rollout guardrails, and
-            transparent exclusion rules.
+            Full cross-strategy metrics, baseline failure totals, Flagsmith assignment benchmarks,
+            and 60 s rollout guardrails.
           </p>
         </div>
 
@@ -453,6 +716,265 @@ export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProp
         </div>
       </div>
 
+      {benchNotice && (
+        <div role="status" aria-live="polite" className={`ot-banner tone-${benchNotice.tone}`}>
+          <span>{benchNotice.text}</span>
+          <button
+            type="button"
+            className="ot-btn ot-btn-sm"
+            onClick={() => setBenchNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Real Measured C06 Campaign Results (shown first when non-synthetic) */}
+      {data && !data.synthetic && (
+        <>
+          {data.environments.map((env) => (
+            <EnvironmentSection key={env.environment} env={env} />
+          ))}
+        </>
+      )}
+
+      {/* Live Local Sandbox Profile Evaluations (Real HTTP/1.1 Runs for Long & Short Workloads) */}
+      <SandboxProfileSection
+        evalData={longEval}
+        busy={busyProfile === "long_requests"}
+        bridgeOnline={bridgeOnline}
+        onRunBenchmark={(p) => void handleRunProfileBenchmark(p)}
+      />
+
+      <SandboxProfileSection
+        evalData={shortEval}
+        busy={busyProfile === "short_api"}
+        bridgeOnline={bridgeOnline}
+        onRunBenchmark={(p) => void handleRunProfileBenchmark(p)}
+      />
+
+      {/* All Loaded Runs — Complete Cross-Strategy & Failure Breakdown */}
+      {runs.length > 0 && (
+        <section className="ot-card" aria-labelledby="all-strategies-breakdown-heading">
+          <div className="ot-card-head">
+            <div>
+              <h2 id="all-strategies-breakdown-heading" className="ot-card-title">
+                All Loaded Runs — Complete Strategy &amp; Failure Breakdown
+              </h2>
+              <p className="ot-card-sub">
+                Combined totals across all {strategyRows.length} tested strategies (including
+                intentional failure baselines). Rollout Runs spotlights only the top performer.
+              </p>
+            </div>
+            <span className="ot-badge">
+              {sandboxCount} sandbox · {sharedCount} shared :8000
+            </span>
+          </div>
+
+          <div className="ot-kpi-grid-4">
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Total Rehearsals</span>
+                <span className="ot-badge">{allAgg.scorableRuns} with traffic</span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">{allAgg.totalRuns}</span>
+                <span className="ot-kpi-unit">executions</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>sandbox: {sandboxCount}</span>
+                <span>shared :8000: {sharedCount}</span>
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Combined Zero-Drop</span>
+                <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                  all modes mixed
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">
+                  {allAgg.zeroDropRate !== null ? formatPct(allAgg.zeroDropRate) : "N/A"}
+                </span>
+                <span className="ot-kpi-unit">
+                  {allAgg.zeroDropRuns}/{allAgg.scorableRuns} clean
+                </span>
+              </div>
+              <div className="ot-progress-line">
+                <div className="ot-progress-fill" style={{ inlineSize: `${overallZeroDropPct}%` }} />
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Combined Survival</span>
+                <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                  {allAgg.totalRequests} offered
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">
+                  {allAgg.requestSurvivalRate !== null
+                    ? formatPct(allAgg.requestSurvivalRate)
+                    : "N/A"}
+                </span>
+                <span className="ot-kpi-unit">{allAgg.totalCompleted} ok</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>completed: {allAgg.totalCompleted}</span>
+                <span>unobserved: {allAgg.totalUnobserved}</span>
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Total Dropped</span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: "11px",
+                    color: allAgg.worstDropRun ? "var(--rose)" : "var(--emerald)",
+                  }}
+                >
+                  {allAgg.worstDropRun ? `worst: ${allAgg.worstDropRun.requests_failed}` : "0 drops"}
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span
+                  className={`ot-kpi-figure ${allAgg.totalFailed > 0 ? "tone-fail" : "tone-ok"}`}
+                >
+                  {allAgg.totalFailed}
+                </span>
+                <span className="ot-kpi-unit">{allAgg.runsWithDrops} runs w/ drops</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>
+                  {allAgg.worstDropRun
+                    ? formatModeName(allAgg.worstDropRun.assigned_mode)
+                    : "all clean"}
+                </span>
+                {allAgg.worstDropRun && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectRun(allAgg.worstDropRun!.run_id)}
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      padding: 0,
+                      color: "var(--sky)",
+                      cursor: "pointer",
+                      font: "inherit",
+                    }}
+                  >
+                    Trace worst &rarr;
+                  </button>
+                )}
+              </div>
+            </article>
+          </div>
+
+          <div
+            className="ot-table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-label="Per-strategy loaded run breakdown"
+          >
+            <table className="ot-table">
+              <thead>
+                <tr>
+                  <th scope="col">Strategy</th>
+                  <th scope="col">How It Works</th>
+                  <th scope="col" className="num">
+                    Runs
+                  </th>
+                  <th scope="col" className="num">
+                    Zero-Drop
+                  </th>
+                  <th scope="col" className="num">
+                    Survival
+                  </th>
+                  <th scope="col" className="num">
+                    Saved
+                  </th>
+                  <th scope="col" className="num">
+                    Dropped
+                  </th>
+                  <th scope="col" className="num">
+                    Unobserved
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {strategyRows.map((row, idx) => {
+                  const guide =
+                    row.mode in MODE_GUIDE ? MODE_GUIDE[row.mode as ShutdownModeName] : null;
+                  const clean = row.totalFailed === 0 && row.scorableRuns > 0;
+                  return (
+                    <tr key={row.mode}>
+                      <td style={colLabel("Strategy")}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <strong style={{ color: "var(--text-strong)" }}>{row.label}</strong>
+                          {idx === 0 && row.scorableRuns > 0 && (
+                            <span className="ot-badge ot-badge-ok">BEST</span>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        style={{
+                          ...colLabel("How It Works"),
+                          color: "var(--text-secondary)",
+                          maxInlineSize: "340px",
+                        }}
+                      >
+                        {guide ? guide.plainEnglish : "Custom shutdown strategy"}
+                      </td>
+                      <td className="num" style={colLabel("Runs")}>
+                        {row.totalRuns}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          ...colLabel("Zero-Drop"),
+                          color: clean ? "var(--emerald)" : "var(--text-primary)",
+                        }}
+                      >
+                        {row.zeroDropRate !== null ? formatPct(row.zeroDropRate) : "N/A"} (
+                        {row.zeroDropRuns}/{row.scorableRuns})
+                      </td>
+                      <td className="num" style={colLabel("Survival")}>
+                        {row.requestSurvivalRate !== null
+                          ? formatPct(row.requestSurvivalRate)
+                          : "N/A"}
+                      </td>
+                      <td
+                        className="num"
+                        style={{ ...colLabel("Saved"), color: "var(--emerald)" }}
+                      >
+                        {row.totalCompleted}/{row.totalRequests}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          ...colLabel("Dropped"),
+                          color: row.totalFailed > 0 ? "var(--rose)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {row.totalFailed}
+                      </td>
+                      <td className="num" style={colLabel("Unobserved")}>
+                        {row.totalUnobserved}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {!results && (
         <section className="ot-card">
           <p className="ot-hint">Loading experiment results from GET /api/v1/results...</p>
@@ -468,29 +990,46 @@ export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProp
         </div>
       )}
 
-      {data && (
-        <>
-          {data.synthetic && (
+      {data && data.synthetic && (
+        <details className="ot-disclosure">
+          <summary>
+            Shared API Static Fixture (/api/v1/results · contracts/fixtures/results.synthetic.json —
+            Read-Only Sample)
+          </summary>
+          <div className="ot-disclosure-body">
             <div className="ot-banner tone-warn" role="note">
               <span>
-                <strong>Synthetic fixture (not measured results)</strong> — loaded from{" "}
-                <code className="ot-code-inline">contracts/fixtures/results.synthetic.json</code>{" "}
-                while the live Flagsmith scored batch is pending.
+                <strong>Static sample file (not updated by local sandbox runs):</strong>{" "}
+                <code className="ot-code-inline">GET /api/v1/results</code> on{" "}
+                <code className="ot-code-inline">:8000</code> reads{" "}
+                <code className="ot-code-inline">contracts/fixtures/results.synthetic.json</code> by
+                default (where <code className="ot-code-inline">lab-short</code> is intentionally
+                empty) until a measured <code className="ot-code-inline">doom compare</code> results
+                file is passed via <code className="ot-code-inline">DR_DOOM_RESULTS_FILE</code>.
               </span>
             </div>
-          )}
 
-          {data.environments.map((env) => (
-            <EnvironmentSection key={env.environment} env={env} />
-          ))}
+            {data.environments.map((env) => (
+              <EnvironmentSection key={env.environment} env={env} />
+            ))}
 
-          <details className="ot-disclosure">
-            <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
-            <div className="ot-disclosure-body">
-              <pre className="ot-terminal">{JSON.stringify(data, null, 2)}</pre>
-            </div>
-          </details>
-        </>
+            <details className="ot-disclosure">
+              <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
+              <div className="ot-disclosure-body">
+                <pre className="ot-terminal">{JSON.stringify(data, null, 2)}</pre>
+              </div>
+            </details>
+          </div>
+        </details>
+      )}
+
+      {data && !data.synthetic && (
+        <details className="ot-disclosure">
+          <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
+          <div className="ot-disclosure-body">
+            <pre className="ot-terminal">{JSON.stringify(data, null, 2)}</pre>
+          </div>
+        </details>
       )}
     </div>
   );
