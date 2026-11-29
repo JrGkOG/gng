@@ -219,7 +219,7 @@ export default function FeatureControlPanel({
       tone: "info",
       text: `Simulating ${batchSize} distinct virtual identities (${flags.synthetic_users} reqs each) across 3 experiment arms...`,
     });
-    const res = await triggerSimulateBatch(batchSize, 1001);
+    const res = await triggerSimulateBatch(batchSize, 900001);
     setBusyAction(null);
     if (res.ok) {
       onFlagsChanged({ ...flags, ...res.data.flags });

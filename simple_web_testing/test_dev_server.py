@@ -175,7 +175,7 @@ def test_adjustable_synthetic_users_and_multi_identity_batch(tmp_path: Path) -> 
 
     # Simulate a 6-identity batch across the 3 experiment arms (2 per arm).
     client.post("/dev-api/flags", json={"synthetic_users": 12, "concurrency": 12, "slow_request_pct": 25})
-    batch = client.post("/dev-api/simulate-batch", json={"identity_count": 6, "seed_start": 1001})
+    batch = client.post("/dev-api/simulate-batch", json={"identity_count": 6, "seed_start": 900001})
     assert batch.status_code == 200
     body = batch.json()
     assert body["synthetic"] is True

@@ -98,7 +98,7 @@ class SandboxBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     identity_count: int = Field(default=6, ge=3, le=15)
-    seed_start: int = Field(default=1001, ge=1, le=900000)
+    seed_start: int = Field(default=900001, ge=1, le=950000)
 
 
 def _planned_requests_for_flags(

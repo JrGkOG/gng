@@ -563,7 +563,7 @@ export const triggerCompareAll = (seed = 108) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seed }),
   });
-export const triggerSimulateBatch = (identity_count = 6, seed_start = 1001) =>
+export const triggerSimulateBatch = (identity_count = 6, seed_start = 900001) =>
   fetchJson<SandboxBatchResponse>("/dev-api/simulate-batch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

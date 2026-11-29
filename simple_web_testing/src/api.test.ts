@@ -518,7 +518,7 @@ describe("FastAPI v1 client helpers", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const res = await triggerSimulateBatch(6, 1001);
+    const res = await triggerSimulateBatch(6, 900001);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.data.synthetic).toBe(true);
