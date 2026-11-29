@@ -150,6 +150,31 @@ def test_gate_off_midway_cancels_rest_and_keeps_seeds(root):
     assert used_seeds(root) == frozenset(range(1001, 1007))
 
 
+def test_post_assignment_error_keeps_arm(root):
+    recorder = Recorder()
+
+    def bad_mode(_identity, _assigned):
+        raise RuntimeError("collection failed after assignment")
+
+    assert run(root, recorder, applied_mode_for=bad_mode) == 1
+    [row] = read_results(root)
+    assert (row["status"], row["assigned_mode"]) == ("errored", "sleep_then_drain")
+    assert not recorder.published
+
+
+def test_gate_cancel_preserves_only_assignments_that_happened(root):
+    recorder = Recorder()
+
+    async def enabled():
+        return not recorder.assigned
+
+    assert run(root, recorder, runs=2, enabled=enabled) == 1
+    assigned, unassigned = read_results(root)
+    assert (assigned["status"], assigned["assigned_mode"]) == ("canceled", "sleep_then_drain")
+    assert (unassigned["status"], unassigned["assigned_mode"]) == ("canceled", None)
+    assert not recorder.published
+
+
 def test_second_invocation_takes_fresh_seeds(root):
     recorder = Recorder()
     run(root, recorder, runs=2)

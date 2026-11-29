@@ -51,9 +51,9 @@ class Refused(ValueError):
     """A preflight or configuration refusal (exit 2)."""
 
 
-def _result_row(run: FrozenRun, lane: LaneResult) -> dict:
+def _result_row(run: FrozenRun, lane: LaneResult, assignments: dict[str, str]) -> dict:
     identity = lab_identity(run.plan.profile, run.run_id).identifier
-    row = {"run_id": run.run_id, "identity": identity, "seed": run.plan.seed, "assigned_mode": None,
+    row = {"run_id": run.run_id, "identity": identity, "seed": run.plan.seed, "assigned_mode": assignments.get(identity),
            "eligible": False, "converted": False, "reason": None, "error": lane.error}
     if lane.result is not None:
         score = lane.result.score
@@ -74,12 +74,19 @@ async def run_campaign(
     seeds = allocate_seeds(frozen, used_seeds(root), runs)
     batch = build_frozen_batch(protocol, plan_builder(frozen, seeds))
     write_batch(root, protocol, [(run.run_id, run.plan.seed) for run in batch.runs])
+    assignments: dict[str, str] = {}
+
+    async def record_assignment(identity: LabIdentity) -> str:
+        mode = await assign(identity)
+        assignments[identity.identifier] = mode
+        return mode
+
     lanes = await run_scored_batch(
-        batch, ledger=EvidenceLedger(ledger_path(root)), assign=assign, prepare=prepare, enabled=enabled,
+        batch, ledger=EvidenceLedger(ledger_path(root)), assign=record_assignment, prepare=prepare, enabled=enabled,
         publish=publish, rehearsal_deadline_seconds=rehearsal_deadline_seconds,
         lane_deadline_seconds=lane_deadline_seconds, client_factory=client_factory,
     )
-    rows = [_result_row(run, lane) for run, lane in zip(batch.runs, lanes)]
+    rows = [_result_row(run, lane, assignments) for run, lane in zip(batch.runs, lanes)]
     for row in rows:
         append_result(root, row)
     return 0 if all(row["status"] == "completed" for row in rows) else 1

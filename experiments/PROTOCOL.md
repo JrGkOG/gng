@@ -63,8 +63,24 @@ Flag changes during the experiment are forbidden except `rehearsals_enabled`, wh
   18:00 IST on 27 Nov, whichever comes first. **Results are never looked at to decide when to stop.**
   If any arm in an environment has fewer than 50 valid runs at the cut-off, that environment has **no
   winner** (insufficient sample, C07).
-- **Fallback (C13):** if scored runs haven't started by 18:00 IST on 27 Nov, run `short_api` only, to the
-  floor, as a separate, explicitly labelled two-arm protocol version.
+- **Fallback trigger (C13):** if scored runs have not started by 18:00 IST on 27 Nov, use the separately
+  recorded fallback below.
+
+### C13 fallback proposal (`c06-v1-fallback`)
+
+The board handoff retains the three equal-third arms for `short_api` in `lab-short`: `prestop_sleep`
+(control, 33.34%), `sleep_then_drain`, and `drain_then_exit`. The floor is 50 valid runs per arm.
+Reserve seeds 1001–1300 in order. Keep pilot identities and seeds out of the scored experiment data.
+
+Proposed stopping rule: stop starting runs once all arms meet the floor, the agreed cutoff is reached,
+or unused seeds are exhausted, whichever happens first. If any arm is below the floor at the stop,
+record insufficient evidence and keep control. Do not use lift or win probability to decide when to stop.
+
+Before scoring, record the cutoff in IST and confirm the traffic path in #48. The fixed controls above
+specify an in-cluster client. The current Compare command uses a host HTTP client forwarded to a relay
+pod that connects to the real ClusterIP. Confirm and record the relay path as a fallback-specific
+control, or use an in-cluster client that matches the fixed controls. Validate native exposure and
+conversion with a pilot kept outside scored results before starting the scored batch.
 
 ## 4. Outcome, exclusions and data quality
 

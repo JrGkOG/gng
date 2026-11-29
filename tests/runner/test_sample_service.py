@@ -35,6 +35,22 @@ class SampleContractTests(unittest.TestCase):
         self.assertEqual(evidence.shutdown_events[0].offset_ms, 15)
 
 
+    def test_keeps_timing_warning_even_after_an_earlier_clean_snapshot(self):
+        clean = dict(schema_version=1, run_id="run", pod_uid="old",
+                     event="shutdown_mode_applied", applied_mode="prestop_sleep")
+        for note in ("sleep_missing", "drain_disabled", "prestop_sleep_seconds:clamped(99->15)"):
+            with self.subTest(note=note):
+                warned = clean | {"clamp_notes": [note]}
+                unrelated = warned | {"pod_uid": "new"}
+                snapshots = [(1, json.dumps(clean)), (2, json.dumps(warned)),
+                             (3, json.dumps(warned)), (4, json.dumps(unrelated))]
+                evidence = collect_service_evidence(
+                    snapshots, run_id="run", original_pod_uids=frozenset({"old"}),
+                )
+                self.assertEqual([(event.kind, event.offset_ms) for event in evidence.shutdown_events],
+                                 [("shutdown_mode_applied", 1), ("shutdown_timing_warning", 2)])
+
+
 class PodLogCaptureTests(unittest.IsolatedAsyncioTestCase):
     async def test_keeps_observed_old_pod_evidence_after_log_endpoint_disappears(self):
         from time import monotonic

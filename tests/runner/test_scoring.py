@@ -1,3 +1,4 @@
+from dataclasses import replace
 import unittest
 
 from runner.evidence import PodObservation, RequestObservation, RequestOutcome
@@ -34,6 +35,17 @@ class ScoringTests(unittest.IsolatedAsyncioTestCase):
             excluded = score_rehearsal(plan, evidence, **(base | override))
             self.assertFalse(excluded.eligible)
             self.assertFalse(await deliver_conversion(identity, excluded, publish))
+
+        for pod_uid in ("old", "new"):
+            warning = PodObservation(pod_uid, "shutdown_timing_warning", 6, "sleep_then_drain")
+            with_warning = replace(evidence, rollout=replace(
+                evidence.rollout, events=evidence.rollout.events + (warning,),
+            ))
+            score = score_rehearsal(plan, with_warning, **base)
+            self.assertEqual((score.eligible, score.reason),
+                             (False, "timing_warning") if pod_uid == "old" else (True, "all_requests_completed"))
+            if pod_uid == "old":
+                self.assertFalse(await deliver_conversion(identity, score, publish))
 
         good = score_rehearsal(plan, evidence, **base)
         self.assertTrue(await deliver_conversion(identity, good, publish))

@@ -172,6 +172,17 @@ def test_missing_conversion_receipts_are_excluded(tmp_path):
     assert report["arms"]["prestop_sleep"]["valid"] == 0
 
 
+def test_assignment_counts_include_noncompleted_assigned_runs(tmp_path):
+    errored = completed("error", "prestop_sleep") | {"status": "errored", "eligible": False, "converted": False}
+    canceled = completed("cancel", "prestop_sleep") | {"status": "canceled", "eligible": False, "converted": False}
+    unassigned = canceled | {"run_id": "not-assigned", "assigned_mode": None}
+    report = build_comparison(campaign(tmp_path, [errored, canceled, unassigned]))
+
+    assert report["arms"]["prestop_sleep"]["assigned"] == 2
+    assert report["arms"]["prestop_sleep"]["valid"] == 0
+    assert report["unassigned"] == 1
+
+
 def test_errored_runs_are_counted_but_do_not_block(tmp_path):
     rows = three_full_arms() + [
         {"run_id": "run-x", "identity": None, "seed": 1300, "status": "errored", "assigned_mode": None,
