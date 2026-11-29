@@ -1,316 +1,497 @@
-import { useState } from "react";
 import type { CSSProperties } from "react";
 import {
+  MODE_GUIDE,
+  REASON_LABELS,
   conversionRate,
   excludedTotal,
   formatLiftInterval,
   formatPct,
-  REASON_LABELS,
+  type EnvironmentResult,
   type Fetched,
   type Results,
+  type ShutdownModeName,
 } from "../api";
 
 interface ResultsPanelProps {
   results: Fetched<Results> | null;
+  onBackToRuns: () => void;
 }
 
 const colLabel = (label: string): CSSProperties =>
   ({ "--col-label": `"${label}"` }) as CSSProperties;
 
-export default function ResultsPanel({ results }: ResultsPanelProps) {
-  const [showRawJson, setShowRawJson] = useState(false);
-
-  if (results === null) {
-    return (
-      <div className="nb-panel-inner">
-        <article className="nb-card">
-          <p className="mono">Loading experiment results from GET /api/v1/results...</p>
-        </article>
+function LifecycleChips({ mode }: { mode: string }) {
+  const guide = mode in MODE_GUIDE ? MODE_GUIDE[mode as ShutdownModeName] : null;
+  if (!guide) return null;
+  return (
+    <div style={{ display: "grid", gap: "6px" }}>
+      <span className="ot-label-upper">Execution Lifecycle</span>
+      <div className="ot-lifecycle-strip">
+        <span className={`ot-phase-chip ${guide.usesSleep ? "is-active" : ""}`}>
+          {guide.usesSleep ? "preStop (12s)" : "No preStop"}
+        </span>
+        <span className="ot-phase-arrow">&rarr;</span>
+        <span className="ot-phase-chip">SIGTERM</span>
+        <span className="ot-phase-arrow">&rarr;</span>
+        <span className={`ot-phase-chip ${guide.usesDrain ? "is-sky" : "is-fail"}`}>
+          {guide.usesDrain ? "Drain (25s)" : "exit(0)"}
+        </span>
       </div>
-    );
-  }
+    </div>
+  );
+}
 
-  if (!results.ok) {
-    return (
-      <div className="nb-panel-inner">
-        <div className="nb-alert nb-alert--error" role="alert">
-          <span>
-            <strong>[RESULTS UNAVAILABLE]</strong> GET /api/v1/results returned{" "}
-            <span className="mono">{results.error}</span>
-            {results.status ? ` (HTTP ${results.status})` : ""}. Invalid or missing evidence is
-            never substituted with fake values.
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  const data = results.data;
-  const downloadHref = `data:application/json;charset=utf-8,${encodeURIComponent(
-    JSON.stringify(data, null, 2),
-  )}`;
+function LossTrendSvg({ rate, isWinner }: { rate: number | null; isWinner: boolean }) {
+  const dropRatio = rate === null ? 0 : Math.max(0, 1 - rate);
+  const peakY = Math.max(4, Math.round(28 - dropRatio * 24));
+  const stroke = isWinner || dropRatio === 0 ? "#4edea3" : dropRatio > 0.15 ? "#fb7185" : "#7bd0ff";
+  const points =
+    dropRatio === 0
+      ? "2,28 180,28"
+      : `2,28 62,28 84,${peakY} 110,28 180,28`;
 
   return (
-    <div className="nb-panel-inner">
-      {data.synthetic && (
-        <div className="nb-alert" role="note">
+    <svg
+      width="100%"
+      height="34"
+      viewBox="0 0 182 34"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      style={{
+        background: "var(--bg-canvas)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: "4px",
+        padding: "2px",
+      }}
+    >
+      <polyline
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={points}
+      />
+    </svg>
+  );
+}
+
+function EnvironmentSection({ env }: { env: EnvironmentResult }) {
+  const selected = env.decision.selected_mode;
+  const reasonText = REASON_LABELS[env.decision.reason] ?? env.decision.reason;
+  const heroTone = env.srm_warning
+    ? "fail"
+    : selected && selected !== "prestop_sleep"
+      ? "ok"
+      : "warn";
+
+  const totalValid = env.arms.reduce((acc, a) => acc + a.valid_runs, 0);
+  const totalExcl = env.arms.reduce((acc, a) => acc + excludedTotal(a), 0);
+
+  return (
+    <section style={{ display: "grid", gap: "18px" }} aria-labelledby={`env-${env.environment}`}>
+      {/* Decision Hero Banner (Stitch Screen 3) */}
+      <div className={`ot-hero-decision tone-${heroTone}`}>
+        <div style={{ display: "grid", gap: "10px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+            <span
+              className={`ot-badge ${
+                heroTone === "ok"
+                  ? "ot-badge-ok"
+                  : heroTone === "fail"
+                    ? "ot-badge-fail"
+                    : "ot-badge-warn"
+              }`}
+            >
+              <span
+                className={`ot-status-pip ${
+                  heroTone === "fail" ? "is-fail" : heroTone === "warn" ? "is-warn" : ""
+                }`}
+                aria-hidden="true"
+              />
+              {selected ? `SELECTED: ${selected.toUpperCase()}` : "NO WINNER SELECTED"}
+            </span>
+            <span className="ot-badge">
+              {env.environment} · {env.profile}
+            </span>
+          </div>
+
+          <h2 id={`env-${env.environment}`} className="ot-card-title" style={{ fontSize: "17px" }}>
+            {reasonText}
+          </h2>
+          <p className="ot-hint">
+            Decision label: <strong style={{ color: "var(--text-primary)" }}>{env.decision.label}</strong>{" "}
+            · Valid scored runs: <span className="mono">{totalValid}</span> · Excluded:{" "}
+            <span className="mono">{totalExcl}</span>
+          </p>
+        </div>
+
+        <div className="ot-hero-boxes">
+          <div className="ot-hero-mini">
+            <span className="ot-label-upper">Traffic Split (SRM)</span>
+            <span
+              className="mono"
+              style={{
+                fontSize: "20px",
+                fontWeight: 600,
+                color: env.srm_warning ? "var(--rose)" : "var(--emerald)",
+              }}
+            >
+              {env.srm_warning ? "WARNING" : "Balanced"}
+            </span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+              {env.pairwise.computed
+                ? `P(A>B) ${formatPct(env.pairwise.p_a_beats_b)}`
+                : env.pairwise.label}
+            </span>
+          </div>
+
+          <div className="ot-hero-mini">
+            <span className="ot-label-upper">Guardrail Threshold</span>
+            <span className="mono" style={{ fontSize: "20px", fontWeight: 600 }}>
+              60.0s
+            </span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+              floor: 50 valid / arm
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {env.arms.length === 0 ? (
+        <div className="ot-banner tone-warn" role="note">
           <span>
-            <strong>[SYNTHETIC FIXTURE — NOT A MEASURED RESULT]</strong>{" "}
-            <code className="nb-code-inline">GET /api/v1/results</code> is currently serving{" "}
-            <code className="nb-code-inline">synthetic: true</code> fixture data. Do not cite these
-            numbers as live Flagsmith experiment outcomes.
+            No scored runs recorded in <code className="ot-code-inline">{env.environment}</code>{" "}
+            yet (minimum sample floor: 50 valid runs per strategy arm).
+          </span>
+        </div>
+      ) : (
+        <>
+          {/* 3-Column Strategy Benchmark Matrix (Stitch Screen 3) */}
+          <div className="ot-strategy-matrix">
+            {env.arms.map((arm, idx) => {
+              const rate = conversionRate(arm);
+              const guide =
+                arm.mode in MODE_GUIDE ? MODE_GUIDE[arm.mode as ShutdownModeName] : null;
+              const isWinner = selected === arm.mode;
+
+              return (
+                <article
+                  key={arm.mode}
+                  className={`ot-strategy-col ${isWinner ? "is-winner" : ""}`}
+                >
+                  <div className="ot-card-head">
+                    <div>
+                      <span className="ot-label-upper">Strategy 0{idx + 1}</span>
+                      <h3
+                        className="mono"
+                        style={{
+                          margin: "4px 0 2px",
+                          fontSize: "15px",
+                          fontWeight: 600,
+                          color: "var(--text-strong)",
+                        }}
+                      >
+                        {arm.mode}
+                      </h3>
+                      <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                        {guide ? guide.role : arm.role}
+                      </span>
+                    </div>
+                    <span className={`ot-badge ${isWinner ? "ot-badge-ok" : "ot-badge-sky"}`}>
+                      {isWinner ? "RECOMMENDED" : arm.role.toUpperCase()}
+                    </span>
+                  </div>
+
+                  <div className="ot-strategy-kpis">
+                    <div className="ot-col-metric">
+                      <span className="ot-col-metric-label">Zero-Drop Rate</span>
+                      <span
+                        className={`ot-kpi-figure ${isWinner ? "tone-ok" : ""}`}
+                        style={{ fontSize: "20px" }}
+                      >
+                        {formatPct(rate)}
+                      </span>
+                      <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+                        {arm.conversions}/{arm.valid_runs} clean
+                      </span>
+                    </div>
+
+                    <div className="ot-col-metric">
+                      <span className="ot-col-metric-label">Over 60s Rate</span>
+                      <span className="ot-kpi-figure" style={{ fontSize: "20px" }}>
+                        {formatPct(arm.guardrail_over_60s_rate)}
+                      </span>
+                      <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+                        guardrail
+                      </span>
+                    </div>
+                  </div>
+
+                  <LifecycleChips mode={arm.mode} />
+
+                  <div style={{ display: "grid", gap: "6px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: "11px",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      <span>Drop Risk Profile</span>
+                      <span className="mono">excluded: {excludedTotal(arm)}</span>
+                    </div>
+                    <LossTrendSvg rate={rate} isWinner={isWinner} />
+                  </div>
+
+                  <dl className="ot-kv-list">
+                    <dt>Win Prob vs Control</dt>
+                    <dd>{formatPct(arm.native.win_probability_vs_control)}</dd>
+                    <dt>Lift Interval</dt>
+                    <dd>{formatLiftInterval(arm.native.lift_interval)}</dd>
+                  </dl>
+
+                  {guide && (
+                    <p
+                      className="ot-hint"
+                      style={{
+                        fontSize: "12px",
+                        paddingBlockStart: "10px",
+                        borderBlockStart: "1px solid var(--border-subtle)",
+                      }}
+                    >
+                      {guide.plainEnglish}
+                    </p>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Expandable Statistical Guardrail & 14-Column Breakdown (Stitch Screen 3 Footer Bar) */}
+          <details className="ot-disclosure">
+            <summary>
+              Statistical Guardrail &amp; 14-Column C06 §7 Breakdown ({env.arms.length} arms · 5
+              exclusion categories)
+            </summary>
+            <div className="ot-disclosure-body">
+              <dl className="ot-kv-list">
+                <dt>Native Stats Source</dt>
+                <dd>{env.provenance.native}</dd>
+                <dt>Guardrail Source</dt>
+                <dd>{env.provenance.guardrail}</dd>
+                <dt>Pairwise Check</dt>
+                <dd>
+                  {env.pairwise.computed
+                    ? `P(A beats B) = ${formatPct(env.pairwise.p_a_beats_b)}`
+                    : "Not computed"}{" "}
+                  ({env.pairwise.label})
+                </dd>
+              </dl>
+
+              <div
+                className="ot-table-wrapper"
+                tabIndex={0}
+                role="region"
+                aria-label={`${env.environment} arm metrics`}
+              >
+                <table className="ot-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Strategy</th>
+                      <th scope="col">Role</th>
+                      <th scope="col" className="num">
+                        Valid
+                      </th>
+                      <th scope="col" className="num">
+                        Zero-Drop
+                      </th>
+                      <th scope="col" className="num">
+                        Rate
+                      </th>
+                      <th scope="col" className="num">
+                        Win Prob
+                      </th>
+                      <th scope="col">Lift Interval</th>
+                      <th scope="col" className="num">
+                        Over 60s
+                      </th>
+                      <th scope="col" className="num">
+                        Excl
+                      </th>
+                      <th scope="col" className="num">
+                        Fallback
+                      </th>
+                      <th scope="col" className="num">
+                        Timing
+                      </th>
+                      <th scope="col" className="num">
+                        Mismatch
+                      </th>
+                      <th scope="col" className="num">
+                        Evidence
+                      </th>
+                      <th scope="col" className="num">
+                        Delivery
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {env.arms.map((arm) => (
+                      <tr key={arm.mode}>
+                        <td style={colLabel("Strategy")}>
+                          <code className="ot-code-inline">{arm.mode}</code>
+                        </td>
+                        <td style={colLabel("Role")}>{arm.role}</td>
+                        <td className="num" style={colLabel("Valid")}>
+                          {arm.valid_runs}
+                        </td>
+                        <td className="num" style={colLabel("Zero-Drop")}>
+                          {arm.conversions}
+                        </td>
+                        <td className="num" style={colLabel("Rate")}>
+                          {formatPct(conversionRate(arm))}
+                        </td>
+                        <td className="num" style={colLabel("Win Prob")}>
+                          {formatPct(arm.native.win_probability_vs_control)}
+                        </td>
+                        <td className="mono" style={colLabel("Lift Interval")}>
+                          {formatLiftInterval(arm.native.lift_interval)}
+                        </td>
+                        <td className="num" style={colLabel("Over 60s")}>
+                          {formatPct(arm.guardrail_over_60s_rate)}
+                        </td>
+                        <td className="num" style={colLabel("Excl")}>
+                          {excludedTotal(arm)}
+                        </td>
+                        <td className="num" style={colLabel("Fallback")}>
+                          {arm.excluded.fallback}
+                        </td>
+                        <td className="num" style={colLabel("Timing")}>
+                          {arm.excluded.timing_warning}
+                        </td>
+                        <td className="num" style={colLabel("Mismatch")}>
+                          {arm.excluded.mode_mismatch}
+                        </td>
+                        <td className="num" style={colLabel("Evidence")}>
+                          {arm.excluded.evidence}
+                        </td>
+                        <td className="num" style={colLabel("Delivery")}>
+                          {arm.excluded.delivery}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProps) {
+  const data = results?.ok ? results.data : null;
+
+  const handleDownload = () => {
+    if (!data) return;
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `dr-doom-results-${data.protocol_version}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="ot-view">
+      {/* Page Header (Stitch Screen 3) */}
+      <div className="ot-page-header">
+        <div className="ot-page-header-left">
+          <nav className="ot-breadcrumbs" aria-label="Breadcrumbs">
+            <ol>
+              <li>
+                <a
+                  href="#runs"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onBackToRuns();
+                  }}
+                >
+                  Dr Doom
+                </a>
+              </li>
+              <li>
+                <a href="#results" aria-current="page" onClick={(e) => e.preventDefault()}>
+                  Strategy Benchmarks
+                </a>
+              </li>
+            </ol>
+          </nav>
+          <h1 className="ot-page-title">Strategy Evaluation &amp; Rollout Benchmark Matrix</h1>
+          <p className="ot-page-sub">
+            Comparing termination patterns under Flagsmith assignment, 60 s rollout guardrails, and
+            transparent exclusion rules.
+          </p>
+        </div>
+
+        <div className="ot-page-actions">
+          {data && (
+            <>
+              <span className={`ot-badge ${data.synthetic ? "ot-badge-warn" : "ot-badge-ok"}`}>
+                {data.synthetic ? "SYNTHETIC FIXTURE" : `MEASURED · ${data.protocol_version}`}
+              </span>
+              <button type="button" className="ot-btn ot-btn-white" onClick={handleDownload}>
+                Export JSON
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {!results && (
+        <section className="ot-card">
+          <p className="ot-hint">Loading experiment results from GET /api/v1/results...</p>
+        </section>
+      )}
+
+      {results && !results.ok && (
+        <div className="ot-banner tone-fail" role="alert">
+          <span>
+            <code className="ot-code-inline">GET /api/v1/results</code> returned {results.error}.
+            Start the shared API with <code className="ot-code-inline">make api</code>.
           </span>
         </div>
       )}
 
-      {/* Protocol Metadata Bar */}
-      <article className="nb-card">
-        <header>
-          <h2>C06 Experiment Results & Decisions</h2>
-          <div className="filter-bar">
-            <span className="nb-badge nb-badge--info">protocol={data.protocol_version}</span>
-            <span className={`nb-badge ${data.synthetic ? "nb-badge--warn" : "nb-badge--ok"}`}>
-              {data.synthetic ? "SYNTHETIC FIXTURE" : "MEASURED EVIDENCE"}
-            </span>
-            <a className="nb-btn nb-btn--primary" href={downloadHref} download="dr-doom-results.json">
-              Download results.json
-            </a>
-          </div>
-        </header>
+      {data && (
+        <>
+          {data.synthetic && (
+            <div className="ot-banner tone-warn" role="note">
+              <span>
+                <strong>Synthetic fixture (not measured results)</strong> — loaded from{" "}
+                <code className="ot-code-inline">contracts/fixtures/results.synthetic.json</code>{" "}
+                while the live Flagsmith scored batch is pending.
+              </span>
+            </div>
+          )}
 
-        <dl className="spec-grid">
-          <div className="spec-item">
-            <dt>Protocol Version</dt>
-            <dd>{data.protocol_version}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Generated At</dt>
-            <dd>{new Date(data.generated_at).toLocaleString()}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Environments</dt>
-            <dd>{data.environments.length}</dd>
-          </div>
-          <div className="spec-item">
-            <dt>Data Classification</dt>
-            <dd>{data.synthetic ? "Synthetic Fixture" : "Live Scored Lab"}</dd>
-          </div>
-        </dl>
-      </article>
+          {data.environments.map((env) => (
+            <EnvironmentSection key={env.environment} env={env} />
+          ))}
 
-      {/* One Complete Card Per Environment */}
-      {data.environments.map((env) => {
-        const picked = env.decision.selected_mode;
-        const totalValid = env.arms.reduce((acc, a) => acc + a.valid_runs, 0);
-        const totalExcluded = env.arms.reduce((acc, a) => acc + excludedTotal(a), 0);
-
-        return (
-          <article key={env.environment} className="nb-card">
-            <header>
-              <div>
-                <h3>
-                  Environment: <span className="mono">{env.environment}</span> ({env.profile})
-                </h3>
-              </div>
-              <div className="filter-bar">
-                <span className={`nb-badge ${picked ? "nb-badge--ok" : "nb-badge--warn"}`}>
-                  {picked ? `[SELECTED] ${picked}` : "[NO PICK] None Selected"}
-                </span>
-                <span className={`nb-badge ${env.srm_warning ? "nb-badge--fail" : "nb-badge--ok"}`}>
-                  {env.srm_warning ? "[SRM WARNING]" : "[SRM OK]"}
-                </span>
-                <span className="nb-badge nb-badge--lilac">{env.decision.label}</span>
-              </div>
-            </header>
-
-            {/* Decision, Pairwise & Provenance Spec Grid */}
-            <dl className="spec-grid" style={{ marginBottom: "1rem" }}>
-              <div className="spec-item" style={{ background: picked ? "var(--green)" : "var(--yellow)" }}>
-                <dt>Selected Mode</dt>
-                <dd>{picked ?? "null (no pick)"}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Decision Reason</dt>
-                <dd>{env.decision.reason}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Plain Explanation</dt>
-                <dd style={{ fontFamily: "var(--font-sans)", fontWeight: 500 }}>
-                  {REASON_LABELS[env.decision.reason] ?? env.decision.reason}
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Unresolved Between Arms</dt>
-                <dd>{env.decision.unresolved_between_arms ? "YES (default stands)" : "NO"}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Pairwise Analysis ({env.pairwise.label})</dt>
-                <dd>
-                  {env.pairwise.computed
-                    ? `P(A beats B) = ${formatPct(env.pairwise.p_a_beats_b)}`
-                    : "not computed"}
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Valid / Excluded Runs</dt>
-                <dd>
-                  {totalValid} valid / {totalExcluded} excluded
-                </dd>
-              </div>
-              <div className="spec-item">
-                <dt>Native Provenance</dt>
-                <dd>{env.provenance.native}</dd>
-              </div>
-              <div className="spec-item">
-                <dt>Guardrail Provenance</dt>
-                <dd>{env.provenance.guardrail}</dd>
-              </div>
-            </dl>
-
-            {env.arms.length === 0 ? (
-              <div className="nb-alert nb-alert--info" role="note">
-                <span>
-                  <strong>[EMPTY ENVIRONMENT]</strong> No scored arms have been recorded for{" "}
-                  <code className="nb-code-inline">{env.environment}</code> yet (
-                  <code className="nb-code-inline">arms: []</code>,{" "}
-                  <code className="nb-code-inline">{env.decision.reason}</code>).
-                </span>
-              </div>
-            ) : (
-              <>
-                {/* Visual Zero-Drop Rate Bars */}
-                <div className="bar-list" style={{ marginBottom: "1.1rem" }}>
-                  {env.arms.map((arm) => {
-                    const rate = conversionRate(arm);
-                    const pctWidth = rate !== null ? Math.round(rate * 100) : 0;
-                    const fillClass =
-                      arm.role === "control"
-                        ? "bar-fill--control"
-                        : rate !== null && rate < 0.6
-                          ? "bar-fill--fail"
-                          : "";
-                    return (
-                      <div key={arm.mode} className="bar-row">
-                        <div className="bar-row-head">
-                          <span>
-                            {arm.mode} ({arm.role})
-                            {picked === arm.mode ? " [SELECTED]" : ""}
-                          </span>
-                          <span>
-                            {arm.conversions}/{arm.valid_runs} zero-drop ({formatPct(rate)}) ·{" "}
-                            {excludedTotal(arm)} excluded
-                          </span>
-                        </div>
-                        <div className="bar-track" aria-hidden="true">
-                          <div
-                            className={`bar-fill ${fillClass}`}
-                            style={{ width: `${pctWidth}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Full Per-Arm Statistics & 5-Column Exclusions Table */}
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-labelledby={`arms-caption-${env.environment}`}
-                  className="table-wrapper"
-                >
-                  <table className="nb-table">
-                    <caption id={`arms-caption-${env.environment}`}>
-                      {env.environment} ({env.profile}) — per-arm zero-drop conversions, native
-                      Flagsmith statistics, guardrail &gt;60 s rate, and full 5-category exclusions
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Mode</th>
-                        <th scope="col">Role</th>
-                        <th scope="col">Valid Runs</th>
-                        <th scope="col">Zero-Drop</th>
-                        <th scope="col">Zero-Drop %</th>
-                        <th scope="col">Win Prob vs Control</th>
-                        <th scope="col">Lift Interval</th>
-                        <th scope="col">Over-60s Rate</th>
-                        <th scope="col">Excl: Fallback</th>
-                        <th scope="col">Excl: Timing</th>
-                        <th scope="col">Excl: Mismatch</th>
-                        <th scope="col">Excl: Evidence</th>
-                        <th scope="col">Excl: Delivery</th>
-                        <th scope="col">Excl: Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {env.arms.map((arm) => (
-                        <tr key={arm.mode}>
-                          <th scope="row">{arm.mode}</th>
-                          <td className="mono" style={colLabel("Role")}>
-                            {arm.role}
-                          </td>
-                          <td className="mono num" style={colLabel("Valid Runs")}>
-                            {arm.valid_runs}
-                          </td>
-                          <td className="mono num" style={colLabel("Zero-Drop")}>
-                            {arm.conversions}
-                          </td>
-                          <td className="mono num" style={colLabel("Zero-Drop %")}>
-                            {formatPct(conversionRate(arm))}
-                          </td>
-                          <td className="mono num" style={colLabel("Win Prob vs Control")}>
-                            {formatPct(arm.native.win_probability_vs_control)}
-                          </td>
-                          <td className="mono num" style={colLabel("Lift Interval")}>
-                            {formatLiftInterval(arm.native.lift_interval)}
-                          </td>
-                          <td className="mono num" style={colLabel("Over-60s Rate")}>
-                            {formatPct(arm.guardrail_over_60s_rate)}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Fallback")}>
-                            {arm.excluded.fallback}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Timing")}>
-                            {arm.excluded.timing_warning}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Mismatch")}>
-                            {arm.excluded.mode_mismatch}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Evidence")}>
-                            {arm.excluded.evidence}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Delivery")}>
-                            {arm.excluded.delivery}
-                          </td>
-                          <td className="mono num" style={colLabel("Excl: Total")}>
-                            <strong>{excludedTotal(arm)}</strong>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </article>
-        );
-      })}
-
-      {/* Raw Results JSON Toggle */}
-      <article className="nb-card nb-card--muted">
-        <header>
-          <h3>Developer Raw Results JSON</h3>
-          <button
-            type="button"
-            className="nb-btn"
-            aria-expanded={showRawJson}
-            onClick={() => setShowRawJson((v) => !v)}
-          >
-            {showRawJson ? "Hide Raw JSON" : "Show Raw JSON"}
-          </button>
-        </header>
-        {showRawJson && <pre className="nb-pre">{JSON.stringify(data, null, 2)}</pre>}
-      </article>
+          <details className="ot-disclosure">
+            <summary>Raw Experiment Results JSON ({data.protocol_version})</summary>
+            <div className="ot-disclosure-body">
+              <pre className="ot-terminal">{JSON.stringify(data, null, 2)}</pre>
+            </div>
+          </details>
+        </>
+      )}
     </div>
   );
 }
