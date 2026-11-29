@@ -37,6 +37,7 @@ class ScoredRun:
     identity: LabIdentity
     assigned_mode: str
     score: Score
+    handoff: Score | None = None
 
 
 @dataclass(frozen=True)

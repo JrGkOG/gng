@@ -103,7 +103,9 @@ def test_converted_run_publishes_once_and_records_result(root):
     assert run(root, recorder) == 0
 
     [row] = read_results(root)
-    assert recorder.published == [(row["identity"], "zero_dropped_requests")]
+    assert recorder.published == [
+        (row["identity"], "zero_dropped_requests"), (row["identity"], "handoff_within_60_seconds"),
+    ]
     assert row["status"] == "completed"
     assert (row["assigned_mode"], row["eligible"], row["converted"]) == ("sleep_then_drain", True, True)
     assert row["seed"] == 1001

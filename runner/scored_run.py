@@ -14,7 +14,7 @@ from runner.lanes import LaneResult, run_lanes
 from runner.ledger import ConversionReceipt, EvidenceLedger
 from runner.profiles import ClientSettings
 from runner.rehearsal import RolloutEvidence, rehearse
-from runner.scoring import Publisher, deliver_conversion, score_rehearsal
+from runner.scoring import Publisher, deliver_conversion, deliver_handoff, score_handoff, score_rehearsal
 from runner.traffic import open_client
 from runner.workload import PlannedRequest, WorkloadPlan
 
@@ -77,16 +77,20 @@ async def run_scored(
             plan, evidence, assigned_mode=assigned, old_pod_uids=service.original_pod_uids,
             server_completed_ids=service.completed_request_ids,
         )
+        handoff = score_handoff(
+            evidence, assigned_mode=assigned, old_pod_uids=service.original_pod_uids,
+        )
 
     async def publish_and_record(who: LabIdentity, event: str) -> None:
         receipt = await publish(who, event)
         if receipt is not None:
             ledger.record_conversion(run_id, ConversionReceipt(
                 receipt.event_id, receipt.status, receipt.attempts, receipt.last_error,
-            ))
+            ), event)
 
     await deliver_conversion(identity, score, publish_and_record)
-    return ScoredRun(identity, assigned, score)
+    await deliver_handoff(identity, handoff, publish_and_record)
+    return ScoredRun(identity, assigned, score, handoff)
 
 
 @dataclass(frozen=True)
