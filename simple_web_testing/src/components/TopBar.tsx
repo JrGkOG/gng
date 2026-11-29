@@ -1,5 +1,13 @@
+import { useEffect, useState } from "react";
 import type { DevHealth, Fetched, HealthStatus, ManualFlagState } from "../api";
 import type { TabId } from "./Sidebar";
+
+const CLOCK_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 
 interface TopBarProps {
   health: Fetched<HealthStatus> | null;
@@ -24,8 +32,24 @@ export default function TopBar({
   lastUpdated,
   anySynthetic,
 }: TopBarProps) {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let timerId = 0;
+    const scheduleNextTick = () => {
+      const delay = 1000 - (Date.now() % 1000) + 10;
+      timerId = window.setTimeout(() => {
+        setNow(new Date());
+        scheduleNextTick();
+      }, delay);
+    };
+    scheduleNextTick();
+    return () => window.clearTimeout(timerId);
+  }, []);
+
   const apiOnline = health?.ok === true;
   const sandboxOnline = devHealth?.ok === true;
+  const clockLabel = CLOCK_FORMATTER.format(now);
 
   return (
     <header className="ot-topbar">
@@ -77,12 +101,14 @@ export default function TopBar({
               <span style={{ color: "var(--amber)" }}>Synthetic Data</span>
             </>
           )}
-          {lastUpdated && (
-            <>
-              <span style={{ color: "var(--text-muted)" }}>·</span>
-              <span style={{ color: "var(--emerald)" }}>{lastUpdated}</span>
-            </>
-          )}
+          <span style={{ color: "var(--text-muted)" }}>·</span>
+          <time
+            dateTime={now.toISOString()}
+            style={{ color: "var(--emerald)", fontVariantNumeric: "tabular-nums" }}
+            title={lastUpdated ? `Live clock · last API sync ${lastUpdated}` : "Live clock"}
+          >
+            {clockLabel}
+          </time>
         </div>
 
         <span className="ot-divider-v" aria-hidden="true" />
