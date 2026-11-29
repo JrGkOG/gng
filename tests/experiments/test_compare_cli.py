@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -205,7 +206,7 @@ def test_report_subcommand_writes_comparison_json(root, capsys):
 
 def test_run_refuses_environment_that_does_not_match_profile(tmp_path, capsys):
     args = build_parser().parse_args([
-        "compare", "run", "--context", "kind-dr-doom", "--environment", "Development",
+        "compare", "run", "--context", "kind-dr-doom", "--environment", "unconfigured",
         "--profile", "short_api", "--protocol", "c06-v1-fallback", "--image", "dr-doom-sample:local",
         "--campaign", str(tmp_path / "c"), "--runs", "1",
     ])
@@ -214,6 +215,39 @@ def test_run_refuses_environment_that_does_not_match_profile(tmp_path, capsys):
 
     assert "lab-short" in capsys.readouterr().err
     assert not (tmp_path / "c").exists()
+
+
+@pytest.mark.parametrize(
+    ("document_name", "expected_error"),
+    [("lab-short", "key belongs to environment"), ("Development", "rehearsals_enabled is off")],
+)
+def test_development_refuses_a_mismatched_key_or_closed_gate(
+    tmp_path, monkeypatch, capsys, document_name, expected_error,
+):
+    from flagsmith_integration.adapter import PolicyAdapter
+
+    fixture = Path(__file__).parents[2] / "flagsmith_integration/fixtures/environment.lab-short.synthetic.json"
+    document = json.loads(fixture.read_text())
+    document["name"] = document_name
+    mode = next(state for state in document["feature_states"] if state["feature"]["name"] == "shutdown_mode")
+    mode["metadata"] = {"experiment": {"in_experiment": True, "id": 1}}
+    monkeypatch.setenv("FLAGSMITH_ENVIRONMENT_KEY", "ser.test")
+    monkeypatch.setattr("experiments.compare_cli.fetch_environment_document", lambda key: document)
+    adapter = SimpleNamespace(
+        rehearsals_enabled=lambda: SimpleNamespace(enabled=False, reason="rehearsals_disabled"),
+        close=lambda: None,
+    )
+    monkeypatch.setattr(PolicyAdapter, "local", lambda key: adapter)
+    campaign = tmp_path / "campaign"
+    args = build_parser().parse_args([
+        "compare", "run", "--context", "kind-dr-doom", "--environment", "Development",
+        "--profile", "short_api", "--protocol", "c06-v1-fallback", "--image", "dr-doom-sample:local",
+        "--campaign", str(campaign), "--runs", "1",
+    ])
+
+    assert run_command(args) == 2
+    assert expected_error in capsys.readouterr().err
+    assert not campaign.exists()
 
 
 def test_report_on_missing_campaign_is_exit_2(tmp_path, capsys):
