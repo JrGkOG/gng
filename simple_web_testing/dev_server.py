@@ -21,6 +21,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import time
 from typing import Literal
 from uuid import uuid4
@@ -43,6 +44,12 @@ ALL_MODES: tuple[ShutdownModeName, ...] = (
     "sleep_then_drain",
 )
 
+EXPERIMENT_ARMS: tuple[ShutdownModeName, ...] = (
+    "prestop_sleep",
+    "sleep_then_drain",
+    "drain_then_exit",
+)
+
 # Compresses multi-second sleeps so a 20 s long_requests rollout finishes in ~1.2 s locally
 # while executing real aiohttp HTTP/1.1 sockets, preStop hooks, and SIGTERM handlers.
 DEFAULT_TIME_SCALE = 0.05
@@ -60,6 +67,9 @@ class ManualFlagState(BaseModel):
     prestop_sleep_seconds: float = Field(default=12.0, ge=0.0, le=15.0)
     drain_timeout_seconds: float = Field(default=25.0, ge=0.0, le=25.0)
     profile: ProfileName = "long_requests"
+    synthetic_users: int = Field(default=24, ge=4, le=100)
+    concurrency: int = Field(default=24, ge=1, le=64)
+    slow_request_pct: int = Field(default=25, ge=0, le=80)
     revision: int = Field(default=1, ge=1)
     updated_at: str = Field(default_factory=_utc_now)
 
@@ -72,6 +82,9 @@ class ManualFlagUpdate(BaseModel):
     prestop_sleep_seconds: float | None = Field(default=None, ge=0.0, le=15.0)
     drain_timeout_seconds: float | None = Field(default=None, ge=0.0, le=25.0)
     profile: ProfileName | None = None
+    synthetic_users: int | None = Field(default=None, ge=4, le=100)
+    concurrency: int | None = Field(default=None, ge=1, le=64)
+    slow_request_pct: int | None = Field(default=None, ge=0, le=80)
 
 
 class SandboxRunRequest(BaseModel):
@@ -81,33 +94,69 @@ class SandboxRunRequest(BaseModel):
     override_mode: ShutdownModeName | None = None
 
 
-def _planned_requests_for_profile(profile: ProfileName) -> tuple[list[dict[str, int | str]], int, int]:
-    """Return `(requests, rollout_offset_ms, timeout_ms)` matching Dr Doom's two profiles."""
-    if profile == "short_api":
-        # 12 short API calls (150-450 ms) straddling rollout at 800 ms.
-        durations = [180, 240, 320, 420, 260, 380, 200, 340, 450, 220, 300, 280]
-        requests = [
+class SandboxBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    identity_count: int = Field(default=6, ge=3, le=15)
+    seed_start: int = Field(default=1001, ge=1, le=900000)
+
+
+def _planned_requests_for_flags(
+    flags: ManualFlagState,
+    *,
+    seed: int = 108,
+) -> tuple[list[dict[str, int | str]], int, int]:
+    """Deterministically generate `flags.synthetic_users` virtual HTTP/1.1 requests."""
+    rng = random.Random(seed)
+    count = flags.synthetic_users
+
+    if flags.profile == "short_api":
+        rollout_offset_ms = 800
+        slow_count = round(count * (flags.slow_request_pct / 100.0)) if flags.slow_request_pct > 0 else 0
+        # Keep slow tail bounded so default short_api remains fast while honoring user mix.
+        requests: list[dict[str, int | str]] = []
+        span_ms = 2800
+        for idx in range(count):
+            offset_ms = round((idx / max(1, count - 1)) * span_ms)
+            if idx < slow_count:
+                dur = rng.randint(1800, 3600)
+            else:
+                dur = rng.randint(150, 450)
+            requests.append(
+                {
+                    "request_id": f"req-{idx + 1:04d}",
+                    "offered_offset_ms": offset_ms,
+                    "duration_ms": dur,
+                }
+            )
+        return requests, rollout_offset_ms, 15000
+
+    # long_requests: place slow (14-20 s) virtual users early so they straddle preStop/SIGTERM,
+    # and spread remaining fast/medium users across [0, 3400] ms.
+    rollout_offset_ms = 1000
+    slow_count = max(1 if flags.slow_request_pct > 0 else 0, round(count * (flags.slow_request_pct / 100.0)))
+    slow_count = min(slow_count, count)
+    requests = []
+    for idx in range(count):
+        if idx < slow_count:
+            offset_ms = round((idx / max(1, slow_count)) * 900)
+            dur = rng.randint(14500, 20000)
+        else:
+            fast_idx = idx - slow_count
+            fast_total = max(1, count - slow_count)
+            offset_ms = round((fast_idx / max(1, fast_total - 1)) * 3400) if fast_total > 1 else 1400
+            dur = rng.randint(400, 3200)
+        requests.append(
             {
                 "request_id": f"req-{idx + 1:04d}",
-                "offered_offset_ms": idx * 250,
+                "offered_offset_ms": offset_ms,
                 "duration_ms": dur,
             }
-            for idx, dur in enumerate(durations)
-        ]
-        return requests, 800, 10000
-
-    # long_requests: short + 18 s / 20 s requests straddling rollout at 1000 ms, plus late arrivals.
-    requests = [
-        {"request_id": "req-0001", "offered_offset_ms": 0, "duration_ms": 3000},
-        {"request_id": "req-0002", "offered_offset_ms": 200, "duration_ms": 4000},
-        {"request_id": "req-0003", "offered_offset_ms": 500, "duration_ms": 18000},
-        {"request_id": "req-0004", "offered_offset_ms": 800, "duration_ms": 20000},
-        {"request_id": "req-0005", "offered_offset_ms": 1400, "duration_ms": 3500},
-        {"request_id": "req-0006", "offered_offset_ms": 2000, "duration_ms": 2500},
-        {"request_id": "req-0007", "offered_offset_ms": 2600, "duration_ms": 3000},
-        {"request_id": "req-0008", "offered_offset_ms": 3200, "duration_ms": 2800},
-    ]
-    return requests, 1000, 35000
+        )
+    requests.sort(key=lambda r: (int(r["offered_offset_ms"]), str(r["request_id"])))
+    for new_idx, row in enumerate(requests):
+        row["request_id"] = f"req-{new_idx + 1:04d}"
+    return requests, rollout_offset_ms, 35000
 
 
 async def execute_local_sandbox_rollout(
@@ -115,6 +164,8 @@ async def execute_local_sandbox_rollout(
     *,
     mode_override: ShutdownModeName | None = None,
     seed: int = 108,
+    identity_override: str | None = None,
+    extra_exclusions: tuple[str, ...] = (),
     time_scale: float = DEFAULT_TIME_SCALE,
 ) -> dict:
     """Execute one real localhost HTTP/1.1 rollout through SampleServiceController + runner.traffic."""
@@ -128,12 +179,12 @@ async def execute_local_sandbox_rollout(
     from sample_service.evidence import EvidenceLogger
 
     active_mode: ShutdownModeName = mode_override or flags.shutdown_mode
-    raw_requests, rollout_offset_ms, timeout_ms = _planned_requests_for_profile(flags.profile)
+    raw_requests, rollout_offset_ms, timeout_ms = _planned_requests_for_flags(flags, seed=seed)
 
     token = uuid4().hex[:8]
     run_id = f"sandbox-{active_mode.replace('_', '-')}-{token}"
     pod_uid = f"local-pod-{token}"
-    identity = f"sandbox-{flags.profile}-{run_id}"
+    identity = identity_override or f"sandbox-{flags.profile}-{run_id}"
     log_buf = io.StringIO()
 
     scaled_sleep = round(flags.prestop_sleep_seconds * time_scale, 4)
@@ -159,9 +210,10 @@ async def execute_local_sandbox_rollout(
     _, port = await ctrl.start()
     base_url = f"http://127.0.0.1:{port}"
 
+    effective_concurrency = min(flags.concurrency, len(raw_requests))
     client_settings = ClientSettings(
-        concurrency=len(raw_requests),
-        max_connections=len(raw_requests),
+        concurrency=effective_concurrency,
+        max_connections=effective_concurrency,
         max_keepalive_connections=0,
         timeout_ms=timeout_ms,
     )
@@ -305,7 +357,9 @@ async def execute_local_sandbox_rollout(
         "exclusions": [
             "dev_sandbox_manual_switch",
             f"dev_sandbox_time_scale_{time_scale}",
+            f"dev_sandbox_synthetic_users_{flags.synthetic_users}",
             f"manual_flag_revision_{flags.revision}",
+            *extra_exclusions,
         ],
         "artifacts": ["artifacts/dev_sandbox/manual_flags.json"],
     }
@@ -473,6 +527,86 @@ def create_dev_app(
                     "flags": flags.model_dump(),
                     "time_scale": time_scale,
                     "comparisons": results,
+                },
+            )
+
+    @app.post("/dev-api/simulate-batch")
+    async def simulate_multi_user_batch(payload: SandboxBatchRequest | None = None) -> JSONResponse:
+        req = payload or SandboxBatchRequest()
+        async with run_lock:
+            flags = _load_flags()
+            if not flags.rehearsals_enabled:
+                return JSONResponse(
+                    status_code=409,
+                    content={
+                        "error": "gate_disabled",
+                        "detail": "rehearsals_enabled is OFF — turn the kill switch ON to simulate a multi-user batch.",
+                        "flags": flags.model_dump(),
+                    },
+                )
+
+            batch_id = uuid4().hex[:8]
+            sem = asyncio.Semaphore(3)
+
+            async def _run_identity(idx: int) -> dict:
+                arm = EXPERIMENT_ARMS[idx % len(EXPERIMENT_ARMS)]
+                identity = f"sandbox-user-{idx + 1:03d}-{batch_id}"
+                async with sem:
+                    record = await execute_local_sandbox_rollout(
+                        flags,
+                        mode_override=arm,
+                        seed=req.seed_start + idx,
+                        identity_override=identity,
+                        extra_exclusions=(f"dev_sandbox_batch_{batch_id}",),
+                        time_scale=time_scale,
+                    )
+                _save_run(record)
+                return {
+                    "identity": identity,
+                    "mode": arm,
+                    "seed": req.seed_start + idx,
+                    "summary": _summarize_run(record),
+                    "record": record,
+                }
+
+            runs_out = list(
+                await asyncio.gather(*(_run_identity(i) for i in range(req.identity_count)))
+            )
+
+            arm_summary: dict[str, dict[str, int | float | None]] = {}
+            for arm in EXPERIMENT_ARMS:
+                arm_rows = [row for row in runs_out if row["mode"] == arm]
+                total_reqs = sum(int(r["summary"]["requests_total"]) for r in arm_rows)
+                total_ok = sum(int(r["summary"]["requests_completed"]) for r in arm_rows)
+                total_fail = sum(int(r["summary"]["requests_failed"]) for r in arm_rows)
+                total_unobs = sum(int(r["summary"]["requests_unobserved"]) for r in arm_rows)
+                zero_drop = sum(
+                    1
+                    for r in arm_rows
+                    if r["summary"]["requests_total"] > 0
+                    and r["summary"]["requests_failed"] == 0
+                    and r["summary"]["requests_unobserved"] == 0
+                )
+                arm_summary[arm] = {
+                    "identities": len(arm_rows),
+                    "zero_drop_runs": zero_drop,
+                    "requests_total": total_reqs,
+                    "requests_completed": total_ok,
+                    "requests_failed": total_fail,
+                    "requests_unobserved": total_unobs,
+                    "survival_rate": (total_ok / total_reqs) if total_reqs > 0 else None,
+                }
+
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "batch_id": batch_id,
+                    "synthetic": True,
+                    "flags": flags.model_dump(),
+                    "time_scale": time_scale,
+                    "identity_count": req.identity_count,
+                    "arms": arm_summary,
+                    "runs": runs_out,
                 },
             )
 

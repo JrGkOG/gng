@@ -456,6 +456,9 @@ export interface ManualFlagState {
   prestop_sleep_seconds: number;
   drain_timeout_seconds: number;
   profile: ProfileName;
+  synthetic_users: number;
+  concurrency: number;
+  slow_request_pct: number;
   revision: number;
   updated_at: string;
 }
@@ -466,7 +469,26 @@ export interface ManualFlagUpdate {
   prestop_sleep_seconds?: number;
   drain_timeout_seconds?: number;
   profile?: ProfileName;
+  synthetic_users?: number;
+  concurrency?: number;
+  slow_request_pct?: number;
 }
+
+export interface SyntheticLoadPreset {
+  id: string;
+  label: string;
+  synthetic_users: number;
+  concurrency: number;
+  slow_request_pct: number;
+}
+
+export const SYNTHETIC_LOAD_PRESETS: readonly SyntheticLoadPreset[] = [
+  { id: "light", label: "Light (12)", synthetic_users: 12, concurrency: 12, slow_request_pct: 25 },
+  { id: "standard", label: "Standard (24)", synthetic_users: 24, concurrency: 24, slow_request_pct: 25 },
+  { id: "heavy", label: "Heavy (48)", synthetic_users: 48, concurrency: 48, slow_request_pct: 25 },
+  { id: "burst", label: "Burst (80)", synthetic_users: 80, concurrency: 64, slow_request_pct: 20 },
+  { id: "max", label: "Max (100)", synthetic_users: 100, concurrency: 64, slow_request_pct: 25 },
+];
 
 export interface SandboxRunResponse {
   flags: ManualFlagState;
@@ -485,6 +507,34 @@ export interface SandboxCompareResponse {
   flags: ManualFlagState;
   time_scale: number;
   comparisons: SandboxComparisonRow[];
+}
+
+export interface SandboxBatchArmSummary {
+  identities: number;
+  zero_drop_runs: number;
+  requests_total: number;
+  requests_completed: number;
+  requests_failed: number;
+  requests_unobserved: number;
+  survival_rate: number | null;
+}
+
+export interface SandboxBatchRow {
+  identity: string;
+  mode: ShutdownModeName;
+  seed: number;
+  summary: RunSummary;
+  record: RunRecord;
+}
+
+export interface SandboxBatchResponse {
+  batch_id: string;
+  synthetic: boolean;
+  flags: ManualFlagState;
+  time_scale: number;
+  identity_count: number;
+  arms: Record<string, SandboxBatchArmSummary>;
+  runs: SandboxBatchRow[];
 }
 
 export interface SandboxRunList {
@@ -512,6 +562,12 @@ export const triggerCompareAll = (seed = 108) =>
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seed }),
+  });
+export const triggerSimulateBatch = (identity_count = 6, seed_start = 1001) =>
+  fetchJson<SandboxBatchResponse>("/dev-api/simulate-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identity_count, seed_start }),
   });
 export const getSandboxRuns = () => fetchJson<SandboxRunList>("/dev-api/runs");
 

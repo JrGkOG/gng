@@ -34,6 +34,9 @@ const DEFAULT_FLAGS: ManualFlagState = {
   prestop_sleep_seconds: 12,
   drain_timeout_seconds: 25,
   profile: "long_requests",
+  synthetic_users: 24,
+  concurrency: 24,
+  slow_request_pct: 25,
   revision: 1,
   updated_at: new Date().toISOString(),
 };
@@ -119,7 +122,7 @@ export default function App() {
     setRuns(rList);
     setResults(res);
     if (flagRes.ok) {
-      setFlags(flagRes.data);
+      setFlags({ ...DEFAULT_FLAGS, ...flagRes.data });
     }
     if (sbRuns.ok) {
       setSandboxSummaries(sbRuns.data.runs);

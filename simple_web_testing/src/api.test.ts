@@ -3,6 +3,7 @@ import exampleRunFixture from "../../runner/fixtures/run-record.example.json";
 import syntheticResultsFixture from "../../contracts/fixtures/results.synthetic.json";
 import {
   MODE_GUIDE,
+  SYNTHETIC_LOAD_PRESETS,
   aggregateRunsTelemetry,
   buildTimeline,
   computeRolloutClocks,
@@ -23,6 +24,7 @@ import {
   requestDurationMs,
   triggerCompareAll,
   triggerSandboxRun,
+  triggerSimulateBatch,
   updateManualFlags,
   type ArmResult,
   type Results,
@@ -469,5 +471,59 @@ describe("FastAPI v1 client helpers", () => {
     expect(agg.requestSurvivalRate).toBe(0.75);
     expect(agg.worstDropRun?.run_id).toBe("drop-1");
     expect(agg.worstDropRun?.requests_failed).toBe(3);
+  });
+
+  it("exposes synthetic user load presets and supports POST /dev-api/simulate-batch", async () => {
+    expect(SYNTHETIC_LOAD_PRESETS.length).toBeGreaterThanOrEqual(4);
+    expect(SYNTHETIC_LOAD_PRESETS.every((p) => p.synthetic_users >= 4 && p.synthetic_users <= 100)).toBe(true);
+    expect(SYNTHETIC_LOAD_PRESETS.every((p) => p.concurrency >= 1 && p.concurrency <= 64)).toBe(true);
+
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (String(input) === "/dev-api/simulate-batch" && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            batch_id: "b1234567",
+            synthetic: true,
+            flags: {
+              rehearsals_enabled: true,
+              shutdown_mode: "sleep_then_drain",
+              prestop_sleep_seconds: 12,
+              drain_timeout_seconds: 25,
+              profile: "long_requests",
+              synthetic_users: 24,
+              concurrency: 24,
+              slow_request_pct: 25,
+              revision: 3,
+              updated_at: "2026-11-29T00:00:00Z",
+            },
+            time_scale: 0.05,
+            identity_count: 6,
+            arms: {
+              sleep_then_drain: {
+                identities: 2,
+                zero_drop_runs: 2,
+                requests_total: 48,
+                requests_completed: 48,
+                requests_failed: 0,
+                requests_unobserved: 0,
+                survival_rate: 1,
+              },
+            },
+            runs: [],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await triggerSimulateBatch(6, 1001);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.synthetic).toBe(true);
+      expect(res.data.identity_count).toBe(6);
+      expect(res.data.arms.sleep_then_drain.zero_drop_runs).toBe(2);
+    }
   });
 });

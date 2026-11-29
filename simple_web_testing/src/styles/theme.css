@@ -1290,6 +1290,12 @@ input[type="checkbox"].ot-switch-fallback:checked::after {
   gap: 16px;
 }
 
+.ot-three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .ot-slider-box {
   padding: 14px 16px;
   border-radius: var(--radius-md);
@@ -1907,6 +1913,7 @@ details.ot-disclosure::details-content {
 
   .ot-mode-grid,
   .ot-two-col,
+  .ot-three-col,
   .ot-replica-bar {
     grid-template-columns: 1fr;
   }
