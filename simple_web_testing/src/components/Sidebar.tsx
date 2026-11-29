@@ -117,7 +117,7 @@ export default function Sidebar({
           </div>
           <div className="ot-brand-stack">
             <span className="ot-brand-name">Dr Doom</span>
-            <span className="ot-brand-sub">k8s-telemetry-engine</span>
+            <span className="ot-brand-sub">Kubernetes Replay Engine</span>
           </div>
         </div>
 
