@@ -461,6 +461,7 @@ export default function App() {
               flags={flags}
               onFlagsChanged={setFlags}
               onSandboxRunCreated={handleSandboxRunCreated}
+              onKindRunPublished={handleManualRefresh}
               onInspectRun={handleInspectRun}
               onBackToRuns={() => setActiveTab("runs")}
             />

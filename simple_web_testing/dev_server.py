@@ -6,11 +6,12 @@ sandbox rollout runner powered by Area A's `SampleServiceController` and Area B'
 
 Scope & security invariants:
 - Strictly for local development & testing (`simple_web_testing/` only).
-- Uses ZERO Flagsmith credentials (never reads `.env`, never calls Flagsmith cloud,
-  never touches Kubernetes clusters).
-- Stores manual switch state and sandbox runs under git-ignored `artifacts/dev_sandbox/`.
-- Every run is explicitly tagged as a time-scaled local dev sandbox run so it can
-  never be mistaken for a scored Flagsmith `kind` experiment result.
+- Uses ZERO Flagsmith credentials (never reads `.env`, never calls Flagsmith cloud).
+- Stores manual switch state and time-scaled sandbox runs (`synthetic: true`) under
+  git-ignored `artifacts/dev_sandbox/` — sandbox runs NEVER enter `artifacts/demo/runs/`.
+- Optional `POST /dev-api/kind-rehearse` automates the real `doom rehearse` CLI against
+  the local `kind-dr-doom` cluster and publishes ONLY validated measured (`synthetic: false`)
+  `run-record-*.json` artifacts into `artifacts/demo/runs/` for `make api` + `make web`.
 """
 
 from __future__ import annotations
@@ -22,8 +23,10 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
+import sys
 import time
-from typing import Literal
+from typing import Awaitable, Callable, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -33,6 +36,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_STATE_DIR = ROOT_DIR / "artifacts" / "dev_sandbox"
+DEFAULT_DEMO_DIR = ROOT_DIR / "artifacts" / "demo"
+DEFAULT_KIND_CONTEXT = "kind-dr-doom"
+DEFAULT_KIND_IMAGE = "dr-doom-sample:local"
+KIND_REHEARSE_TIMEOUT_SECONDS = 180.0
 
 ShutdownModeName = Literal["none", "prestop_sleep", "drain_then_exit", "sleep_then_drain"]
 ProfileName = Literal["short_api", "long_requests"]
@@ -100,6 +107,66 @@ class SandboxBatchRequest(BaseModel):
     identity_count: int = Field(default=6, ge=3, le=15)
     seed_start: int = Field(default=900001, ge=1, le=950000)
     profile: ProfileName | None = None
+
+
+class KindRehearseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ShutdownModeName | None = None
+    profile: ProfileName | None = None
+    seed: int = Field(default=1, ge=1, le=999999)
+
+
+KindRehearseExecutor = Callable[
+    [ShutdownModeName, ProfileName, int, Path, str, str],
+    Awaitable[tuple[int, str, str]],
+]
+
+
+async def _run_doom_rehearse_subprocess(
+    mode: ShutdownModeName,
+    profile: ProfileName,
+    seed: int,
+    out_dir: Path,
+    context: str,
+    image: str,
+) -> tuple[int, str, str]:
+    """Execute the real `python -m doom rehearse` CLI against the local kind cluster."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "doom",
+        "rehearse",
+        "--context",
+        context,
+        "--profile",
+        profile,
+        "--mode",
+        mode,
+        "--seed",
+        str(seed),
+        "--image",
+        image,
+        "--out",
+        str(out_dir),
+        cwd=str(ROOT_DIR),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(),
+            timeout=KIND_REHEARSE_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.communicate()
+        return 124, "", f"doom rehearse timed out after {int(KIND_REHEARSE_TIMEOUT_SECONDS)}s"
+    return (
+        int(proc.returncode or 0),
+        stdout_b.decode("utf-8", errors="replace").strip(),
+        stderr_b.decode("utf-8", errors="replace").strip(),
+    )
 
 
 def _planned_requests_for_flags(
@@ -385,13 +452,21 @@ def create_dev_app(
     state_dir: Path | None = None,
     *,
     time_scale: float = DEFAULT_TIME_SCALE,
+    demo_dir: Path | None = None,
+    kind_context: str = DEFAULT_KIND_CONTEXT,
+    kind_image: str = DEFAULT_KIND_IMAGE,
+    kind_runner: KindRehearseExecutor | None = None,
 ) -> FastAPI:
     sandbox_dir = state_dir or Path(os.environ.get("DR_DOOM_DEV_SANDBOX_DIR", DEFAULT_STATE_DIR))
     flags_file = sandbox_dir / "manual_flags.json"
     runs_dir = sandbox_dir / "runs"
+    resolved_demo_dir = demo_dir or Path(os.environ.get("DR_DOOM_DEMO_DIR", DEFAULT_DEMO_DIR))
+    demo_runs_dir = resolved_demo_dir / "runs"
+    execute_kind = kind_runner or _run_doom_rehearse_subprocess
 
     app = FastAPI(title="Dr Doom Dev Control Sandbox", version="1")
     run_lock = asyncio.Lock()
+    kind_lock = asyncio.Lock()
 
     def _load_flags() -> ManualFlagState:
         if flags_file.is_file():
@@ -611,6 +686,111 @@ def create_dev_app(
                     "identity_count": req.identity_count,
                     "arms": arm_summary,
                     "runs": runs_out,
+                },
+            )
+
+    @app.post("/dev-api/kind-rehearse")
+    async def trigger_kind_rehearse(payload: KindRehearseRequest | None = None) -> JSONResponse:
+        """Run a real `doom rehearse` on local kind and publish its measured RunRecord to artifacts/demo/runs/."""
+        from api.dr_doom_api.models import RunRecord
+
+        req = payload or KindRehearseRequest()
+        flags = _load_flags()
+        if not flags.rehearsals_enabled:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "gate_disabled",
+                    "detail": "rehearsals_enabled is OFF — turn the kill switch ON before running a kind rollout.",
+                    "flags": flags.model_dump(),
+                },
+            )
+        if kind_lock.locked():
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "kind_busy",
+                    "detail": "A real Kubernetes kind rollout is already in progress. Wait for it to finish before starting another.",
+                },
+            )
+
+        mode: ShutdownModeName = req.mode or flags.shutdown_mode
+        profile: ProfileName = req.profile or flags.profile
+        token = uuid4().hex[:8]
+        out_dir = resolved_demo_dir / f"rehearse-{mode.replace('_', '-')}-{token}"
+        resolved_demo_dir.mkdir(parents=True, exist_ok=True)
+
+        async with kind_lock:
+            rc, stdout_text, stderr_text = await execute_kind(
+                mode,
+                profile,
+                req.seed,
+                out_dir,
+                kind_context,
+                kind_image,
+            )
+
+            record_files = sorted(out_dir.glob("run-record-*.json")) if out_dir.is_dir() else []
+            if not record_files:
+                detail = (
+                    stderr_text
+                    or stdout_text
+                    or f"doom rehearse exited with code {rc} without writing a run-record. Ensure Docker is running and run `make demo-offline` once."
+                )
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "error": "kind_rehearse_failed",
+                        "detail": detail,
+                        "exit_code": rc,
+                        "stdout": stdout_text,
+                        "stderr": stderr_text,
+                    },
+                )
+
+            source_record = record_files[0]
+            try:
+                raw = json.loads(source_record.read_text(encoding="utf-8"))
+                validated = RunRecord.model_validate(raw)
+            except Exception as exc:
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "error": "invalid_kind_record",
+                        "detail": f"Produced run-record failed RunRecord v1 validation: {exc}",
+                    },
+                )
+
+            if validated.synthetic:
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "error": "synthetic_refused",
+                        "detail": "Refused to publish a synthetic record into artifacts/demo/runs/; only measured kind rollouts are published.",
+                    },
+                )
+
+            demo_runs_dir.mkdir(parents=True, exist_ok=True)
+            published_path = demo_runs_dir / source_record.name
+            tmp_path = demo_runs_dir / f".{source_record.name}.{token}.tmp"
+            shutil.copy2(source_record, tmp_path)
+            os.replace(tmp_path, published_path)
+
+            record_dict = validated.model_dump(mode="json")
+            verdict = {0: "pass", 1: "fail", 2: "inconclusive"}.get(rc, "inconclusive")
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "verdict": verdict,
+                    "exit_code": rc,
+                    "mode": mode,
+                    "profile": profile,
+                    "seed": req.seed,
+                    "out_dir": str(out_dir),
+                    "published_path": str(published_path),
+                    "summary": _summarize_run(record_dict),
+                    "record": record_dict,
+                    "stdout": stdout_text,
                 },
             )
 

@@ -29,6 +29,7 @@ import {
   requestDurationMs,
   summarizeRunsByStrategy,
   triggerCompareAll,
+  triggerKindRehearse,
   triggerSandboxRun,
   triggerSimulateBatch,
   updateManualFlags,
@@ -635,5 +636,53 @@ describe("FastAPI v1 client helpers", () => {
     expect(shortReady.ready).toBe(true);
     expect(shortReady.winnerMode).toBe("sleep_then_drain");
     expect(shortReady.tiedCleanModes).toEqual(["prestop_sleep", "sleep_then_drain"]);
+  });
+
+  it("triggers POST /dev-api/kind-rehearse for real kind rollouts synced to main web UI", async () => {
+    const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (String(input) === "/dev-api/kind-rehearse" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(body).toEqual({ mode: "sleep_then_drain", profile: "long_requests", seed: 12 });
+        return new Response(
+          JSON.stringify({
+            verdict: "pass",
+            exit_code: 0,
+            mode: "sleep_then_drain",
+            profile: "long_requests",
+            seed: 12,
+            out_dir: "artifacts/demo/rehearse-sleep-then-drain-abc",
+            published_path: "artifacts/demo/runs/run-record-offline-test-001.json",
+            summary: {
+              run_id: "offline-test-001",
+              state: "completed",
+              profile: "long_requests",
+              synthetic: false,
+              assigned_mode: "sleep_then_drain",
+              requests_total: 4,
+              requests_completed: 4,
+              requests_failed: 0,
+              requests_unobserved: 0,
+            },
+            record: sampleRun,
+            stdout: "PASS (offline preset)",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await triggerKindRehearse({
+      mode: "sleep_then_drain",
+      profile: "long_requests",
+      seed: 12,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.verdict).toBe("pass");
+      expect(res.data.summary.synthetic).toBe(false);
+      expect(res.data.published_path).toContain("artifacts/demo/runs/");
+    }
   });
 });
