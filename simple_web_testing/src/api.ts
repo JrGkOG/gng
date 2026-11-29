@@ -543,6 +543,19 @@ export interface SandboxRunList {
   records: Record<string, RunRecord>;
 }
 
+export interface KindRehearseResponse {
+  verdict: "pass" | "fail" | "inconclusive";
+  exit_code: number;
+  mode: ShutdownModeName;
+  profile: ProfileName;
+  seed: number;
+  out_dir: string;
+  published_path: string;
+  summary: RunSummary;
+  record: RunRecord;
+  stdout: string;
+}
+
 export const getDevHealth = () => fetchJson<DevHealth>("/dev-api/health");
 export const getManualFlags = () => fetchJson<ManualFlagState>("/dev-api/flags");
 export const updateManualFlags = (patch: ManualFlagUpdate) =>
@@ -572,6 +585,20 @@ export const triggerSimulateBatch = (
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ identity_count, seed_start, ...(profile ? { profile } : {}) }),
+  });
+export const triggerKindRehearse = (options?: {
+  mode?: ShutdownModeName;
+  profile?: ProfileName;
+  seed?: number;
+}) =>
+  fetchJson<KindRehearseResponse>("/dev-api/kind-rehearse", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...(options?.mode ? { mode: options.mode } : {}),
+      ...(options?.profile ? { profile: options.profile } : {}),
+      ...(options?.seed ? { seed: options.seed } : {}),
+    }),
   });
 export const getSandboxRuns = () => fetchJson<SandboxRunList>("/dev-api/runs");
 

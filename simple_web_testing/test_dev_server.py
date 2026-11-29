@@ -200,3 +200,115 @@ def test_adjustable_synthetic_users_and_multi_identity_batch(tmp_path: Path) -> 
     assert short_body["synthetic"] is True
     assert all(row["record"]["profile"] == "short_api" for row in short_body["runs"])
     assert client.get("/dev-api/flags").json()["profile"] == "long_requests"
+
+
+def test_kind_rehearse_automates_cli_and_publishes_only_measured_records(tmp_path: Path) -> None:
+    calls: list[tuple[str, str, int]] = []
+    demo_dir = tmp_path / "demo"
+
+    def _make_record(run_id: str, mode: str, profile: str, seed: int, *, synthetic: bool) -> dict:
+        return {
+            "schema_version": 1,
+            "synthetic": synthetic,
+            "run_id": run_id,
+            "state": "completed",
+            "profile": profile,
+            "seed": seed,
+            "client_settings": {
+                "http_version": "1.1",
+                "concurrency": 8,
+                "max_connections": 8,
+                "max_keepalive_connections": 0,
+                "timeout_ms": 45000,
+            },
+            "assignment": {"identity": f"offline-{profile}-{run_id}", "assigned_mode": mode},
+            "requests": [
+                {
+                    "request_id": "req-0001",
+                    "offered_offset_ms": 0,
+                    "planned_duration_ms": 300,
+                    "sent_offset_ms": 10,
+                    "accepted_offset_ms": 15,
+                    "finished_offset_ms": 320,
+                    "outcome": "completed",
+                    "http_status": 200,
+                    "error_kind": None,
+                    "pod_uid": "pod-1",
+                }
+            ],
+            "pod_events": [
+                {
+                    "pod_uid": "pod-1",
+                    "kind": "shutdown_mode_applied",
+                    "offset_ms": 100,
+                    "applied_mode": mode,
+                }
+            ],
+            "rollout": {
+                "old_pod_uids": ["pod-1"],
+                "planned_offset_ms": 50,
+                "patch_ack_offset_ms": 60,
+                "deployment_complete_offset_ms": 200,
+                "guardrail_complete_offset_ms": 500,
+            },
+            "errors": [],
+            "exclusions": ["offline_preset"],
+            "artifacts": ["evidence.json"],
+        }
+
+    async def fake_kind_runner(
+        mode: str,
+        profile: str,
+        seed: int,
+        out_dir: Path,
+        context: str,
+        image: str,
+    ) -> tuple[int, str, str]:
+        assert context == "kind-dr-doom"
+        assert image == "dr-doom-sample:local"
+        calls.append((mode, profile, seed))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Seed 999 simulates an accidental synthetic record which must be refused.
+        synthetic = seed == 999
+        run_id = f"offline-test-{seed}"
+        record = _make_record(run_id, mode, profile, seed, synthetic=synthetic)
+        (out_dir / f"run-record-{run_id}.json").write_text(json.dumps(record), encoding="utf-8")
+        return 0, f"PASS (offline preset): {out_dir}", ""
+
+    app = create_dev_app(
+        state_dir=tmp_path / "sandbox",
+        time_scale=0.025,
+        demo_dir=demo_dir,
+        kind_runner=fake_kind_runner,
+    )
+    client = TestClient(app)
+
+    # 1) Kill switch OFF blocks kind-rehearse with HTTP 409 gate_disabled.
+    client.post("/dev-api/flags", json={"rehearsals_enabled": False})
+    blocked = client.post("/dev-api/kind-rehearse", json={"seed": 7})
+    assert blocked.status_code == 409
+    assert blocked.json()["error"] == "gate_disabled"
+    assert calls == []
+
+    # 2) Kill switch ON runs real kind_runner with active flags and publishes measured record to demo/runs/.
+    client.post(
+        "/dev-api/flags",
+        json={"rehearsals_enabled": True, "shutdown_mode": "drain_then_exit", "profile": "long_requests"},
+    )
+    ok = client.post("/dev-api/kind-rehearse", json={"seed": 7})
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["verdict"] == "pass"
+    assert body["mode"] == "drain_then_exit"
+    assert body["profile"] == "long_requests"
+    assert body["record"]["synthetic"] is False
+    assert calls == [("drain_then_exit", "long_requests", 7)]
+    published = demo_dir / "runs" / "run-record-offline-test-7.json"
+    assert published.is_file()
+    assert json.loads(published.read_text(encoding="utf-8"))["synthetic"] is False
+
+    # 3) Any synthetic record is refused and NEVER copied into demo/runs/.
+    refused = client.post("/dev-api/kind-rehearse", json={"seed": 999})
+    assert refused.status_code == 502
+    assert refused.json()["error"] == "synthetic_refused"
+    assert not (demo_dir / "runs" / "run-record-offline-test-999.json").exists()

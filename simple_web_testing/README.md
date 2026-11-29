@@ -14,6 +14,7 @@
    - 4-way shutdown strategy switch (`none`, `prestop_sleep`, `drain_then_exit`, `sleep_then_drain`), profile selector (`long_requests` / `short_api`), and PreStop Sleep / Drain Timeout sliders.
    - Adjustable **Synthetic Users & Virtual Load** controls (`4–100` virtual users/requests, `1–64` concurrent HTTP/1.1 sockets, `0–80%` slow-job mix, plus quick presets) and a **Multi-Identity Traffic Split Simulator** (`POST /dev-api/simulate-batch` for `3–15` distinct synthetic identities across all 3 experiment arms, using sandbox seed range `900001+`).
    - One-click **Run Live Rollout** and **Compare All 4 Modes Side-by-Side** running Area A's real local aiohttp `SampleServiceController` (time-scaled, zero Flagsmith keys).
+   - **Real Kubernetes (`kind`) Rollout & Auto-Sync (`POST /dev-api/kind-rehearse`):** Runs the real `doom rehearse` CLI against `kind-dr-doom` using the selected strategy and traffic profile, validates the resulting measured (`synthetic: false`) `RunRecord`, and automatically publishes it into `artifacts/demo/runs/` so `make api` (`:8000`) and the main `web/` UI (`:5173`) update live. (Time-scaled `synthetic: true` sandbox runs never enter `artifacts/demo/runs/`.)
 3. **Runs List (`RunsListPanel.tsx`)**
    - 4 Obsidian Telemetry KPI blocks (Total Runs Loaded, Zero-Drop Pass Rate, Request Survival, Worst Single-Run Drop), strategy/source filters, search, and 2-column run telemetry cards.
 4. **Run Detail (`RunDetailPanel.tsx`)**

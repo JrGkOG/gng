@@ -9,11 +9,13 @@ import {
   formatPct,
   formatProfileName,
   triggerCompareAll,
+  triggerKindRehearse,
   triggerSandboxRun,
   triggerSimulateBatch,
   updateManualFlags,
   type DevHealth,
   type Fetched,
+  type KindRehearseResponse,
   type ManualFlagState,
   type ManualFlagUpdate,
   type ProfileName,
@@ -28,6 +30,7 @@ interface FeatureControlPanelProps {
   flags: ManualFlagState;
   onFlagsChanged: (next: ManualFlagState) => void;
   onSandboxRunCreated: (record: RunRecord) => void;
+  onKindRunPublished?: () => void;
   onInspectRun: (runId: string) => void;
   onBackToRuns: () => void;
 }
@@ -61,6 +64,7 @@ export default function FeatureControlPanel({
   flags,
   onFlagsChanged,
   onSandboxRunCreated,
+  onKindRunPublished,
   onInspectRun,
   onBackToRuns,
 }: FeatureControlPanelProps) {
@@ -77,10 +81,16 @@ export default function FeatureControlPanel({
   const concHelpId = useId();
   const slowPctId = useId();
   const slowPctHelpId = useId();
+  const kindSeedId = useId();
 
   const [nativeSwitch, setNativeSwitch] = useState(true);
-  const [busyAction, setBusyAction] = useState<"single" | "compare" | "batch" | null>(null);
+  const [busyAction, setBusyAction] = useState<"single" | "compare" | "batch" | "kind" | null>(
+    null,
+  );
   const [batchSize, setBatchSize] = useState<number>(6);
+  const [kindSeed, setKindSeed] = useState<number>(10);
+  const [kindElapsedSec, setKindElapsedSec] = useState<number>(0);
+  const [lastKindResult, setLastKindResult] = useState<KindRehearseResponse | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     tone: "ok" | "fail" | "warn" | "info";
     text: string;
@@ -92,6 +102,18 @@ export default function FeatureControlPanel({
   useEffect(() => {
     setNativeSwitch(supportsNativeSwitch());
   }, []);
+
+  useEffect(() => {
+    if (busyAction !== "kind") {
+      setKindElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setKindElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [busyAction]);
 
   const bridgeOnline = devHealth?.ok === true;
   const activeGuide = MODE_GUIDE[flags.shutdown_mode];
@@ -245,6 +267,49 @@ export default function FeatureControlPanel({
       setStatusBanner({
         tone: "fail",
         text: `Batch simulation failed (${res.status ?? "offline"}): ${res.error}`,
+      });
+    }
+  };
+
+  const handleRunKindRehearse = async () => {
+    if (!bridgeOnline) {
+      setStatusBanner({
+        tone: "warn",
+        text: "Control bridge (:8001) is offline. Run `make -C simple_web_testing simpleUI` to trigger real kind rollouts.",
+      });
+      return;
+    }
+    setBusyAction("kind");
+    setLastKindResult(null);
+    setStatusBanner({
+      tone: "info",
+      text: `Running real Kubernetes (kind-dr-doom) rollout under ${formatModeName(flags.shutdown_mode)} (${formatProfileName(flags.profile)}, seed ${kindSeed})... real 1x cluster rollout takes ~30–90 s.`,
+    });
+    const res = await triggerKindRehearse({
+      mode: flags.shutdown_mode,
+      profile: flags.profile,
+      seed: kindSeed,
+    });
+    setBusyAction(null);
+    if (res.ok) {
+      setLastKindResult(res.data);
+      setLastRun(res.data.record);
+      setKindSeed((prev) => prev + 1);
+      onKindRunPublished?.();
+      const s = res.data.summary;
+      setStatusBanner({
+        tone: s.requests_failed === 0 && s.requests_unobserved === 0 ? "ok" : "fail",
+        text: `Published real MEASURED kind run ${res.data.record.run_id} (${formatModeName(res.data.mode)}): ${s.requests_completed}/${s.requests_total} saved, ${s.requests_failed} dropped — synced to artifacts/demo/runs/ for Main Web UI (:5173).`,
+      });
+    } else if (res.status === 409) {
+      setStatusBanner({
+        tone: "warn",
+        text: `Blocked (${res.error}): ${res.error === "gate_disabled" ? "Turn Rehearsals Kill Switch ON first." : "Another kind rollout is currently running."}`,
+      });
+    } else {
+      setStatusBanner({
+        tone: "fail",
+        text: `Real kind rollout failed (${res.status ?? "offline"}): ${res.error}`,
       });
     }
   };
@@ -674,6 +739,101 @@ export default function FeatureControlPanel({
               </button>
             </div>
           </div>
+        </div>
+
+        {/* Section 5.5: Real Kubernetes (kind) Rollout -> Auto-Sync to Main Web UI (:5173) */}
+        <div className="ot-settings-section">
+          <div className="ot-setting-row">
+            <div className="ot-setting-copy">
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+                <h2 className="ot-setting-title">
+                  Real Kubernetes (<code className="ot-code-inline">kind</code>) Rollout &rarr;
+                  Sync to Main Web UI (<code className="ot-code-inline">:5173</code>)
+                </h2>
+                <span className="ot-badge ot-badge-ok">MEASURED · REAL KIND</span>
+              </div>
+              <p className="ot-setting-desc">
+                Runs the real <code className="ot-code-inline">doom rehearse</code> CLI on{" "}
+                <code className="ot-code-inline">kind-dr-doom</code> using your selected{" "}
+                <strong>{formatModeName(flags.shutdown_mode)}</strong> strategy and{" "}
+                <strong>{formatProfileName(flags.profile)}</strong> profile (~30–90 s real 1x
+                cluster rollout), then automatically publishes the measured{" "}
+                <code className="ot-code-inline">run-record-*.json</code> to{" "}
+                <code className="ot-code-inline">artifacts/demo/runs/</code> so{" "}
+                <code className="ot-code-inline">make api</code> +{" "}
+                <code className="ot-code-inline">web/</code> (<code className="ot-code-inline">:5173</code>)
+                update live.
+              </p>
+            </div>
+
+            <div className="ot-page-actions">
+              <label htmlFor={kindSeedId} className="mono" style={{ fontSize: "11.5px", color: "var(--text-secondary)" }}>
+                Seed
+              </label>
+              <input
+                id={kindSeedId}
+                type="number"
+                min={1}
+                max={999999}
+                className="ot-input mono"
+                value={kindSeed}
+                onChange={(e) => setKindSeed(Math.max(1, Number(e.target.value) || 1))}
+                style={{ inlineSize: "88px" }}
+              />
+              <button
+                type="button"
+                className="ot-btn ot-btn-primary"
+                disabled={busyAction !== null}
+                onClick={() => void handleRunKindRehearse()}
+              >
+                {busyAction === "kind"
+                  ? `Running on kind (${kindElapsedSec}s)...`
+                  : `Run on kind (${formatModeShortName(flags.shutdown_mode)}) → :5173`}
+              </button>
+            </div>
+          </div>
+
+          {busyAction === "kind" && (
+            <div className="ot-banner tone-info" role="status" aria-live="polite">
+              <span>
+                <strong>Real Kubernetes rollout in progress ({kindElapsedSec}s elapsed):</strong>{" "}
+                deploying <code className="ot-code-inline">dr-doom-sample:local</code> on{" "}
+                <code className="ot-code-inline">kind-dr-doom</code> under{" "}
+                <strong>{formatModeName(flags.shutdown_mode)}</strong> — typical duration is 30–90 s.
+              </span>
+            </div>
+          )}
+
+          {lastKindResult && (
+            <div
+              className={`ot-banner ${
+                lastKindResult.summary.requests_failed === 0 &&
+                lastKindResult.summary.requests_unobserved === 0
+                  ? "tone-ok"
+                  : "tone-warn"
+              }`}
+              role="status"
+            >
+              <span>
+                <strong>
+                  MEASURED ({lastKindResult.verdict.toUpperCase()}) ·{" "}
+                  {formatModeName(lastKindResult.mode)}:
+                </strong>{" "}
+                {lastKindResult.summary.requests_completed}/{lastKindResult.summary.requests_total}{" "}
+                saved, {lastKindResult.summary.requests_failed} dropped. Published to{" "}
+                <code className="ot-code-inline">artifacts/demo/runs/</code> — visible on{" "}
+                <strong>Main Web UI (:5173)</strong> (if <code className="ot-code-inline">make api</code>{" "}
+                was started before any runs existed, restart <code className="ot-code-inline">make api</code> once).
+              </span>
+              <button
+                type="button"
+                className="ot-btn ot-btn-sm"
+                onClick={() => onInspectRun(lastKindResult.record.run_id)}
+              >
+                Inspect Measured Run &rarr;
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Section 6: Effective Pipeline & Footer Action Row */}
