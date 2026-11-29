@@ -4,7 +4,7 @@ A local Kubernetes shutdown experiment: rehearse a rollout, inspect request evid
 
 ## Current status
 
-Work in progress. On `main`: B's runner and evidence ledger, A's sample service, kind deployment and reducer, and CI that runs an offline rollout through a real ClusterIP Service. D's read-only API and UI run against synthetic fixtures. C's Flagsmith policy adapter is in review (PR #6). No scored experiment has run yet, so no results shown anywhere are measured.
+On `main`: the sample service, kind deployment and reducer (A); the runner, evidence ledger and `doom rehearse` (B); the Flagsmith policy adapter, conversion publisher, frozen C06 protocol and `doom compare` (C); the `doom` CLI with `inspect` and `watch`, the read-only API and the UI (D). CI runs an offline rollout and `doom replay` through a real ClusterIP Service with no Flagsmith key. Results shown in the UI are labelled: synthetic fixtures, offline runs, and scored results once `doom compare` has run in the lab.
 
 ## Quick start
 
@@ -47,6 +47,14 @@ Exit codes: 0 success, 1 a `--fail-on` check failed, 2 usage or kubeconfig error
 ## What the UI shows
 
 Run list, per-run timeline (request and pod lifecycle events, applied shutdown mode, errors, requests that were never observed) and results per profile. Every page carries a SIMULATED TRAFFIC banner, and synthetic, offline, lab and demo data are labelled. If native Flagsmith statistics or results are unavailable the UI says so; it never fills in numbers.
+
+To show scored results, export one or more `doom compare` campaigns into the results payload (PROTOCOL.md section 7) and point the API at it. Counts, exclusions and guardrail rates come from the campaign; the decision and Flagsmith's native statistics come from C's `decisions.json`, and without one the environment is shown as `insufficient_sample` with nothing selected:
+
+```bash
+.venv/bin/python -m api.dr_doom_api.results_export path/to/campaign --empty lab-long=long_requests \
+  --decisions decisions.json --out artifacts/results.json
+DR_DOOM_RESULTS_FILE=artifacts/results.json make api
+```
 
 ## Limitations
 
