@@ -199,6 +199,13 @@ class Results(Strict):
     generated_at: datetime
     environments: list[EnvironmentResult]
 
+    @model_validator(mode="after")
+    def _one_row_per_environment(self) -> "Results":
+        names = [e.environment for e in self.environments]
+        if len(names) != len(set(names)):
+            raise ValueError("each environment may appear only once")
+        return self
+
 
 class ApiError(Strict):
     schema_version: Literal[1] = SCHEMA_VERSION

@@ -92,3 +92,12 @@ def test_fallback_protocol_results_are_served(tmp_path):
     f.write_text(json.dumps(data))
     r = client(results_file=f).get("/api/v1/results")
     assert r.status_code == 200 and r.json()["protocol_version"] == "c06-v1-fallback"
+
+
+def test_results_with_a_repeated_environment_are_an_error(tmp_path):
+    data = _fixture()
+    data["environments"].append(data["environments"][0])
+    f = tmp_path / "results.json"
+    f.write_text(json.dumps(data))
+    r = TestClient(create_app(results_file=f), raise_server_exceptions=False).get("/api/v1/results")
+    assert r.status_code == 500
