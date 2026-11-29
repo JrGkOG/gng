@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import type { DevHealth, Fetched, HealthStatus, ManualFlagState } from "../api";
+import {
+  formatModeShortName,
+  type DevHealth,
+  type Fetched,
+  type HealthStatus,
+  type ManualFlagState,
+} from "../api";
 import type { TabId } from "./Sidebar";
 
 const CLOCK_FORMATTER = new Intl.DateTimeFormat(undefined, {
@@ -75,7 +81,7 @@ export default function TopBar({
           type="button"
           className="ot-context-pill"
           onClick={() => onNavigate("switches")}
-          title="Configure active shutdown_mode and feature switches"
+          title="Configure active shutdown strategy and feature switches"
         >
           <span
             className={`ot-status-pip ${
@@ -83,7 +89,7 @@ export default function TopBar({
             }`}
             aria-hidden="true"
           />
-          <span>{flags.shutdown_mode}</span>
+          <span>{formatModeShortName(flags.shutdown_mode)}</span>
           <span style={{ color: "var(--text-muted)" }}>·</span>
           <span style={{ color: "var(--text-secondary)" }}>
             {flags.synthetic_users} users

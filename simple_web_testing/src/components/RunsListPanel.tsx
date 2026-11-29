@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
 import {
   aggregateRunsTelemetry,
+  formatModeName,
+  formatModeShortName,
   formatPct,
+  formatProfileName,
+  pickBestStrategySummary,
+  summarizeRunsByStrategy,
   type ManualFlagState,
   type RunSummary,
   type ShutdownModeName,
@@ -18,6 +23,7 @@ interface RunsListPanelProps {
   quickBusy: "single" | "compare" | null;
   onInspectRun: (runId: string) => void;
   onOpenSwitches: () => void;
+  onOpenResults: () => void;
   onTriggerSingle: () => void;
   onTriggerCompare: () => void;
 }
@@ -73,6 +79,7 @@ export default function RunsListPanel({
   quickBusy,
   onInspectRun,
   onOpenSwitches,
+  onOpenResults,
   onTriggerSingle,
   onTriggerCompare,
 }: RunsListPanelProps) {
@@ -82,12 +89,21 @@ export default function RunsListPanel({
   const [sortOrder, setSortOrder] = useState<SortOrder>("loaded");
   const [copiedCli, setCopiedCli] = useState(false);
 
-  const agg = useMemo(() => aggregateRunsTelemetry(runs), [runs]);
-  const sandboxCount = useMemo(
-    () => runs.filter((r) => r.origin === "dev_sandbox").length,
-    [runs],
-  );
-  const sharedCount = runs.length - sandboxCount;
+  const strategyBreakdown = useMemo(() => summarizeRunsByStrategy(runs), [runs]);
+  const bestStrategy = useMemo(() => pickBestStrategySummary(runs), [runs]);
+  const selectedStrategyStats = useMemo(() => {
+    if (strategyFilter === "all") return null;
+    const modeRuns = runs.filter((r) => r.assigned_mode === strategyFilter);
+    return {
+      ...aggregateRunsTelemetry(modeRuns),
+      mode: strategyFilter,
+      label: formatModeName(strategyFilter),
+      shortLabel: formatModeShortName(strategyFilter),
+    };
+  }, [runs, strategyFilter]);
+
+  const featuredStats = selectedStrategyStats ?? bestStrategy;
+  const showingBestOverall = strategyFilter === "all" && bestStrategy !== null;
 
   const strategyCounts = useMemo(() => {
     const map: Record<string, number> = { all: runs.length };
@@ -108,7 +124,9 @@ export default function RunsListPanel({
       return (
         r.run_id.toLowerCase().includes(q) ||
         r.assigned_mode.toLowerCase().includes(q) ||
-        r.profile.toLowerCase().includes(q)
+        formatModeName(r.assigned_mode).toLowerCase().includes(q) ||
+        r.profile.toLowerCase().includes(q) ||
+        formatProfileName(r.profile).toLowerCase().includes(q)
       );
     });
 
@@ -121,9 +139,14 @@ export default function RunsListPanel({
     return list;
   }, [runs, strategyFilter, sourceFilter, searchQuery, sortOrder]);
 
-  const zeroDropPct = agg.zeroDropRate !== null ? Math.round(agg.zeroDropRate * 100) : 0;
+  const zeroDropPct =
+    featuredStats?.zeroDropRate !== null && featuredStats?.zeroDropRate !== undefined
+      ? Math.round(featuredStats.zeroDropRate * 100)
+      : 0;
   const survivalPct =
-    agg.requestSurvivalRate !== null ? Math.round(agg.requestSurvivalRate * 100) : 0;
+    featuredStats?.requestSurvivalRate !== null && featuredStats?.requestSurvivalRate !== undefined
+      ? Math.round(featuredStats.requestSurvivalRate * 100)
+      : 0;
 
   const cliCommand = "make demo-offline";
   const handleCopyCli = async () => {
@@ -163,7 +186,7 @@ export default function RunsListPanel({
                     onOpenSwitches();
                   }}
                 >
-                  {flags.shutdown_mode}
+                  {formatModeName(flags.shutdown_mode)}
                 </a>
               </li>
               <li>
@@ -231,8 +254,8 @@ export default function RunsListPanel({
               onClick={() => setStrategyFilter(strat)}
             >
               {strat === "all"
-                ? `all_strategies (${runs.length})`
-                : `${strat} (${strategyCounts[strat] ?? 0})`}
+                ? `All Strategies (${runs.length})`
+                : `${formatModeShortName(strat)} (${strategyCounts[strat] ?? 0})`}
             </button>
           ))}
         </div>
@@ -269,36 +292,73 @@ export default function RunsListPanel({
         </div>
       </div>
 
-      {/* 4 Quiet Obsidian KPI Cards */}
-      <section className="ot-kpi-grid-4" aria-label="Aggregate rollout metrics">
+      {/* 4 Quiet Obsidian KPI Cards — Highlight Best Overall Strategy (Full Breakdown in Strategy Benchmarks) */}
+      <section
+        className="ot-kpi-grid-4"
+        aria-label={
+          showingBestOverall
+            ? "Best overall rollout strategy metrics"
+            : "Selected strategy rollout metrics"
+        }
+      >
         <article className="ot-kpi-card">
           <div className="ot-kpi-top">
-            <span className="ot-label-upper">Total Rehearsals</span>
-            <span className="ot-badge">{agg.scorableRuns} with traffic</span>
+            <span className="ot-label-upper">
+              {showingBestOverall ? "Best Overall Strategy" : "Selected Strategy"}
+            </span>
+            <span className={`ot-badge ${showingBestOverall ? "ot-badge-ok" : "ot-badge-sky"}`}>
+              {showingBestOverall
+                ? "TOP PERFORMER"
+                : `${featuredStats?.scorableRuns ?? 0} runs`}
+            </span>
           </div>
           <div className="ot-kpi-figure-row">
-            <span className="ot-kpi-figure">{agg.totalRuns}</span>
-            <span className="ot-kpi-unit">executions</span>
+            <span
+              className={`ot-kpi-figure ${
+                featuredStats && featuredStats.totalFailed === 0 && featuredStats.scorableRuns > 0
+                  ? "tone-ok"
+                  : ""
+              }`}
+              style={{ fontSize: "20px" }}
+            >
+              {featuredStats ? featuredStats.shortLabel : "No Runs Yet"}
+            </span>
           </div>
           <div className="ot-kpi-foot">
-            <span>sandbox: {sandboxCount}</span>
-            <span>shared :8000: {sharedCount}</span>
+            <span>
+              {featuredStats
+                ? `${featuredStats.scorableRuns} runs evaluated`
+                : "trigger a rehearsal"}
+            </span>
+            <span>
+              {runs.length} total · {strategyBreakdown.length} strategies
+            </span>
           </div>
         </article>
 
         <article className="ot-kpi-card">
           <div className="ot-kpi-top">
-            <span className="ot-label-upper">Zero-Drop Pass Rate</span>
+            <span className="ot-label-upper">
+              {showingBestOverall ? "Best Zero-Drop Rate" : "Zero-Drop Pass Rate"}
+            </span>
             <span className="mono" style={{ fontSize: "11px", color: "var(--emerald)" }}>
               target 100%
             </span>
           </div>
           <div className="ot-kpi-figure-row">
-            <span className={`ot-kpi-figure ${agg.zeroDropRuns > 0 ? "tone-ok" : ""}`}>
-              {agg.zeroDropRate !== null ? formatPct(agg.zeroDropRate) : "N/A"}
+            <span
+              className={`ot-kpi-figure ${
+                featuredStats && featuredStats.zeroDropRuns > 0 ? "tone-ok" : ""
+              }`}
+            >
+              {featuredStats && featuredStats.zeroDropRate !== null
+                ? formatPct(featuredStats.zeroDropRate)
+                : "N/A"}
             </span>
             <span className="ot-kpi-unit">
-              {agg.zeroDropRuns}/{agg.scorableRuns} clean
+              {featuredStats
+                ? `${featuredStats.zeroDropRuns}/${featuredStats.scorableRuns} clean`
+                : "0/0 clean"}
             </span>
           </div>
           <div className="ot-progress-line">
@@ -308,47 +368,85 @@ export default function RunsListPanel({
 
         <article className="ot-kpi-card">
           <div className="ot-kpi-top">
-            <span className="ot-label-upper">Request Survival</span>
+            <span className="ot-label-upper">
+              {showingBestOverall ? "Best Request Survival" : "Request Survival"}
+            </span>
             <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-              {agg.totalRequests} offered
+              {featuredStats?.totalRequests ?? 0} offered
             </span>
           </div>
           <div className="ot-kpi-figure-row">
-            <span className="ot-kpi-figure">
-              {agg.requestSurvivalRate !== null ? formatPct(agg.requestSurvivalRate) : "N/A"}
+            <span
+              className={`ot-kpi-figure ${
+                featuredStats && featuredStats.totalFailed === 0 && featuredStats.totalCompleted > 0
+                  ? "tone-ok"
+                  : ""
+              }`}
+            >
+              {featuredStats && featuredStats.requestSurvivalRate !== null
+                ? formatPct(featuredStats.requestSurvivalRate)
+                : "N/A"}
             </span>
-            <span className="ot-kpi-unit">{agg.totalCompleted} ok</span>
+            <span className="ot-kpi-unit">{featuredStats?.totalCompleted ?? 0} ok</span>
           </div>
           <div className="ot-kpi-foot">
-            <span>completed: {agg.totalCompleted}</span>
-            <span>unobserved: {agg.totalUnobserved}</span>
+            <span>completed: {featuredStats?.totalCompleted ?? 0}</span>
+            <span>unobserved: {featuredStats?.totalUnobserved ?? 0}</span>
           </div>
         </article>
 
         <article className="ot-kpi-card">
           <div className="ot-kpi-top">
-            <span className="ot-label-upper">Dropped Requests</span>
+            <span className="ot-label-upper">
+              {showingBestOverall ? "Best Strategy Drops" : "Dropped Requests"}
+            </span>
             <span
               className="mono"
               style={{
                 fontSize: "11px",
-                color: agg.worstDropRun ? "var(--rose)" : "var(--emerald)",
+                color:
+                  featuredStats && featuredStats.totalFailed > 0
+                    ? "var(--rose)"
+                    : "var(--emerald)",
               }}
             >
-              {agg.worstDropRun ? `worst: ${agg.worstDropRun.requests_failed}` : "0 drops"}
+              {featuredStats && featuredStats.worstDropRun
+                ? `worst: ${featuredStats.worstDropRun.requests_failed}`
+                : "0 drops"}
             </span>
           </div>
           <div className="ot-kpi-figure-row">
-            <span className={`ot-kpi-figure ${agg.totalFailed > 0 ? "tone-fail" : "tone-ok"}`}>
-              {agg.totalFailed}
+            <span
+              className={`ot-kpi-figure ${
+                featuredStats && featuredStats.totalFailed > 0 ? "tone-fail" : "tone-ok"
+              }`}
+            >
+              {featuredStats?.totalFailed ?? 0}
             </span>
             <span className="ot-kpi-unit">
-              {agg.worstDropRun ? agg.worstDropRun.run_id : "all clean"}
+              {featuredStats && featuredStats.totalFailed === 0 && featuredStats.scorableRuns > 0
+                ? `${survivalPct}% survived`
+                : featuredStats?.worstDropRun
+                  ? `${featuredStats.runsWithDrops} runs w/ drops`
+                  : "all clean"}
             </span>
           </div>
           <div className="ot-kpi-foot">
-            <span>runs w/ drops: {agg.runsWithDrops}</span>
-            <span>{survivalPct}% survived</span>
+            <span>{showingBestOverall ? "other strategies" : "all strategies"}</span>
+            <button
+              type="button"
+              onClick={onOpenResults}
+              style={{
+                background: "transparent",
+                border: 0,
+                padding: 0,
+                color: "var(--sky)",
+                cursor: "pointer",
+                font: "inherit",
+              }}
+            >
+              View full breakdown &rarr;
+            </button>
           </div>
         </article>
       </section>
@@ -365,7 +463,7 @@ export default function RunsListPanel({
             </span>
           </div>
           <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-            active flag: {flags.shutdown_mode} ({flags.profile})
+            Active: {formatModeShortName(flags.shutdown_mode)} · {formatProfileName(flags.profile)}
           </span>
         </div>
 
@@ -421,10 +519,10 @@ export default function RunsListPanel({
                               ? "SYNTHETIC"
                               : "MEASURED"}
                         </span>
-                        <span className="ot-badge">{r.assigned_mode}</span>
+                        <span className="ot-badge">{formatModeShortName(r.assigned_mode)}</span>
                       </div>
                       <span className="ot-run-sub-line">
-                        profile: {r.profile} · state: {r.state} · {r.requests_total} reqs
+                        {formatProfileName(r.profile)} · {r.state} · {r.requests_total} requests
                       </span>
                     </div>
                   </div>

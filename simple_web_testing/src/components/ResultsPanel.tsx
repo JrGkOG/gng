@@ -1,20 +1,28 @@
+import { useMemo } from "react";
 import type { CSSProperties } from "react";
 import {
   MODE_GUIDE,
   REASON_LABELS,
+  aggregateRunsTelemetry,
   conversionRate,
   excludedTotal,
   formatLiftInterval,
+  formatModeName,
   formatPct,
+  formatProfileName,
+  summarizeRunsByStrategy,
   type EnvironmentResult,
   type Fetched,
   type Results,
   type ShutdownModeName,
 } from "../api";
+import type { CombinedRunItem } from "./RunsListPanel";
 
 interface ResultsPanelProps {
+  runs: CombinedRunItem[];
   results: Fetched<Results> | null;
   onBackToRuns: () => void;
+  onInspectRun: (runId: string) => void;
 }
 
 const colLabel = (label: string): CSSProperties =>
@@ -109,10 +117,10 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                 }`}
                 aria-hidden="true"
               />
-              {selected ? `SELECTED: ${selected.toUpperCase()}` : "NO WINNER SELECTED"}
+              {selected ? `SELECTED: ${formatModeName(selected).toUpperCase()}` : "NO WINNER SELECTED"}
             </span>
             <span className="ot-badge">
-              {env.environment} · {env.profile}
+              {env.environment} · {formatProfileName(env.profile)}
             </span>
           </div>
 
@@ -184,7 +192,6 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                     <div>
                       <span className="ot-label-upper">Strategy 0{idx + 1}</span>
                       <h3
-                        className="mono"
                         style={{
                           margin: "4px 0 2px",
                           fontSize: "15px",
@@ -192,7 +199,7 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
                           color: "var(--text-strong)",
                         }}
                       >
-                        {arm.mode}
+                        {formatModeName(arm.mode)}
                       </h3>
                       <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
                         {guide ? guide.role : arm.role}
@@ -393,8 +400,22 @@ function EnvironmentSection({ env }: { env: EnvironmentResult }) {
   );
 }
 
-export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProps) {
+export default function ResultsPanel({
+  runs,
+  results,
+  onBackToRuns,
+  onInspectRun,
+}: ResultsPanelProps) {
   const data = results?.ok ? results.data : null;
+  const allAgg = useMemo(() => aggregateRunsTelemetry(runs), [runs]);
+  const strategyRows = useMemo(() => summarizeRunsByStrategy(runs), [runs]);
+  const sandboxCount = useMemo(
+    () => runs.filter((r) => r.origin === "dev_sandbox").length,
+    [runs],
+  );
+  const sharedCount = runs.length - sandboxCount;
+  const overallZeroDropPct =
+    allAgg.zeroDropRate !== null ? Math.round(allAgg.zeroDropRate * 100) : 0;
 
   const handleDownload = () => {
     if (!data) return;
@@ -432,10 +453,10 @@ export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProp
               </li>
             </ol>
           </nav>
-          <h1 className="ot-page-title">Strategy Evaluation &amp; Rollout Benchmark Matrix</h1>
+          <h1 className="ot-page-title">Strategy Evaluation &amp; Full Breakdown</h1>
           <p className="ot-page-sub">
-            Comparing termination patterns under Flagsmith assignment, 60 s rollout guardrails, and
-            transparent exclusion rules.
+            Full cross-strategy metrics, baseline failure totals, Flagsmith assignment benchmarks,
+            and 60 s rollout guardrails.
           </p>
         </div>
 
@@ -452,6 +473,228 @@ export default function ResultsPanel({ results, onBackToRuns }: ResultsPanelProp
           )}
         </div>
       </div>
+
+      {/* All Loaded Runs — Complete Cross-Strategy & Failure Breakdown */}
+      {runs.length > 0 && (
+        <section className="ot-card" aria-labelledby="all-strategies-breakdown-heading">
+          <div className="ot-card-head">
+            <div>
+              <h2 id="all-strategies-breakdown-heading" className="ot-card-title">
+                All Loaded Runs — Complete Strategy &amp; Failure Breakdown
+              </h2>
+              <p className="ot-card-sub">
+                Combined totals across all {strategyRows.length} tested strategies (including
+                intentional failure baselines). Rollout Runs spotlights only the top performer.
+              </p>
+            </div>
+            <span className="ot-badge">
+              {sandboxCount} sandbox · {sharedCount} shared :8000
+            </span>
+          </div>
+
+          <div className="ot-kpi-grid-4">
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Total Rehearsals</span>
+                <span className="ot-badge">{allAgg.scorableRuns} with traffic</span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">{allAgg.totalRuns}</span>
+                <span className="ot-kpi-unit">executions</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>sandbox: {sandboxCount}</span>
+                <span>shared :8000: {sharedCount}</span>
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Combined Zero-Drop</span>
+                <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                  all modes mixed
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">
+                  {allAgg.zeroDropRate !== null ? formatPct(allAgg.zeroDropRate) : "N/A"}
+                </span>
+                <span className="ot-kpi-unit">
+                  {allAgg.zeroDropRuns}/{allAgg.scorableRuns} clean
+                </span>
+              </div>
+              <div className="ot-progress-line">
+                <div className="ot-progress-fill" style={{ inlineSize: `${overallZeroDropPct}%` }} />
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Combined Survival</span>
+                <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                  {allAgg.totalRequests} offered
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span className="ot-kpi-figure">
+                  {allAgg.requestSurvivalRate !== null
+                    ? formatPct(allAgg.requestSurvivalRate)
+                    : "N/A"}
+                </span>
+                <span className="ot-kpi-unit">{allAgg.totalCompleted} ok</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>completed: {allAgg.totalCompleted}</span>
+                <span>unobserved: {allAgg.totalUnobserved}</span>
+              </div>
+            </article>
+
+            <article className="ot-kpi-card" style={{ background: "var(--bg-canvas)" }}>
+              <div className="ot-kpi-top">
+                <span className="ot-label-upper">Total Dropped</span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: "11px",
+                    color: allAgg.worstDropRun ? "var(--rose)" : "var(--emerald)",
+                  }}
+                >
+                  {allAgg.worstDropRun ? `worst: ${allAgg.worstDropRun.requests_failed}` : "0 drops"}
+                </span>
+              </div>
+              <div className="ot-kpi-figure-row">
+                <span
+                  className={`ot-kpi-figure ${allAgg.totalFailed > 0 ? "tone-fail" : "tone-ok"}`}
+                >
+                  {allAgg.totalFailed}
+                </span>
+                <span className="ot-kpi-unit">{allAgg.runsWithDrops} runs w/ drops</span>
+              </div>
+              <div className="ot-kpi-foot">
+                <span>
+                  {allAgg.worstDropRun
+                    ? formatModeName(allAgg.worstDropRun.assigned_mode)
+                    : "all clean"}
+                </span>
+                {allAgg.worstDropRun && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectRun(allAgg.worstDropRun!.run_id)}
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      padding: 0,
+                      color: "var(--sky)",
+                      cursor: "pointer",
+                      font: "inherit",
+                    }}
+                  >
+                    Trace worst &rarr;
+                  </button>
+                )}
+              </div>
+            </article>
+          </div>
+
+          <div
+            className="ot-table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-label="Per-strategy loaded run breakdown"
+          >
+            <table className="ot-table">
+              <thead>
+                <tr>
+                  <th scope="col">Strategy</th>
+                  <th scope="col">How It Works</th>
+                  <th scope="col" className="num">
+                    Runs
+                  </th>
+                  <th scope="col" className="num">
+                    Zero-Drop
+                  </th>
+                  <th scope="col" className="num">
+                    Survival
+                  </th>
+                  <th scope="col" className="num">
+                    Saved
+                  </th>
+                  <th scope="col" className="num">
+                    Dropped
+                  </th>
+                  <th scope="col" className="num">
+                    Unobserved
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {strategyRows.map((row, idx) => {
+                  const guide =
+                    row.mode in MODE_GUIDE ? MODE_GUIDE[row.mode as ShutdownModeName] : null;
+                  const clean = row.totalFailed === 0 && row.scorableRuns > 0;
+                  return (
+                    <tr key={row.mode}>
+                      <td style={colLabel("Strategy")}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <strong style={{ color: "var(--text-strong)" }}>{row.label}</strong>
+                          {idx === 0 && row.scorableRuns > 0 && (
+                            <span className="ot-badge ot-badge-ok">BEST</span>
+                          )}
+                        </div>
+                      </td>
+                      <td
+                        style={{
+                          ...colLabel("How It Works"),
+                          color: "var(--text-secondary)",
+                          maxInlineSize: "340px",
+                        }}
+                      >
+                        {guide ? guide.plainEnglish : "Custom shutdown strategy"}
+                      </td>
+                      <td className="num" style={colLabel("Runs")}>
+                        {row.totalRuns}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          ...colLabel("Zero-Drop"),
+                          color: clean ? "var(--emerald)" : "var(--text-primary)",
+                        }}
+                      >
+                        {row.zeroDropRate !== null ? formatPct(row.zeroDropRate) : "N/A"} (
+                        {row.zeroDropRuns}/{row.scorableRuns})
+                      </td>
+                      <td className="num" style={colLabel("Survival")}>
+                        {row.requestSurvivalRate !== null
+                          ? formatPct(row.requestSurvivalRate)
+                          : "N/A"}
+                      </td>
+                      <td
+                        className="num"
+                        style={{ ...colLabel("Saved"), color: "var(--emerald)" }}
+                      >
+                        {row.totalCompleted}/{row.totalRequests}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          ...colLabel("Dropped"),
+                          color: row.totalFailed > 0 ? "var(--rose)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {row.totalFailed}
+                      </td>
+                      <td className="num" style={colLabel("Unobserved")}>
+                        {row.totalUnobserved}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {!results && (
         <section className="ot-card">

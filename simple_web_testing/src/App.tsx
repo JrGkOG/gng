@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
+  formatModeName,
+  formatProfileName,
   getDevHealth,
   getHealth,
   getManualFlags,
@@ -289,7 +291,7 @@ export default function App() {
       setSelectedRunId(res.data.record.run_id);
       setGlobalNotice({
         tone: res.data.summary.requests_failed === 0 ? "ok" : "fail",
-        text: `Completed ${res.data.record.run_id} (${res.data.summary.assigned_mode}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
+        text: `Completed ${res.data.record.run_id} (${formatModeName(res.data.summary.assigned_mode)}): ${res.data.summary.requests_completed}/${res.data.summary.requests_total} saved, ${res.data.summary.requests_failed} dropped.`,
       });
     } else if (res.status === 409) {
       setActiveTab("switches");
@@ -325,7 +327,7 @@ export default function App() {
       if (latest) setSelectedRunId(latest.run_id);
       setGlobalNotice({
         tone: "ok",
-        text: `4-mode comparison finished (${res.data.flags.profile}) — added 4 sandbox runs to the log.`,
+        text: `4-mode comparison finished (${formatProfileName(res.data.flags.profile)}) — added 4 sandbox runs to the log.`,
       });
     } else if (res.status === 409) {
       setActiveTab("switches");
@@ -440,6 +442,7 @@ export default function App() {
               quickBusy={quickBusy}
               onInspectRun={handleInspectRun}
               onOpenSwitches={() => setActiveTab("switches")}
+              onOpenResults={() => setActiveTab("results")}
               onTriggerSingle={() => void handleQuickSingle()}
               onTriggerCompare={() => void handleQuickCompare()}
             />
@@ -489,7 +492,12 @@ export default function App() {
             aria-labelledby="tab-results"
             hidden={panelHiddenAttr("results")}
           >
-            <ResultsPanel results={results} onBackToRuns={() => setActiveTab("runs")} />
+            <ResultsPanel
+              runs={combinedRuns}
+              results={results}
+              onBackToRuns={() => setActiveTab("runs")}
+              onInspectRun={handleInspectRun}
+            />
           </div>
 
           <div

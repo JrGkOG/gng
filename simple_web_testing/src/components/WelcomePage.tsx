@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  MODE_GUIDE,
   conversionRate,
+  formatModeShortName,
   formatPct,
   type DevHealth,
   type Fetched,
@@ -267,7 +269,7 @@ export default function WelcomePage({
         {
           id: "status-2",
           runId: "policy",
-          mode: "prestop_sleep · sleep_then_drain · drain_then_exit",
+          mode: "Pre-Stop Sleep · Sleep & Drain · Immediate Drain",
           outcome: "press Enter to launch rehearsal suite",
           tone: "sky" as const,
           tag: "READY",
@@ -277,7 +279,7 @@ export default function WelcomePage({
     return runs.slice(0, 8).map((r) => ({
       id: r.run_id,
       runId: r.run_id,
-      mode: r.assigned_mode,
+      mode: formatModeShortName(r.assigned_mode),
       outcome:
         r.requests_failed === 0 && r.requests_unobserved === 0
           ? `0 dropped · ${r.requests_completed}/${r.requests_total} ok`
@@ -710,14 +712,14 @@ export default function WelcomePage({
             {
               num: "02",
               title: "Experiment",
-              desc: "Flagsmith assigns shutdown_mode at preStop and scores zero_dropped_requests + 60 s handoff.",
+              desc: "Flagsmith assigns a shutdown strategy at preStop and scores Zero Dropped Requests + 60 s handoff.",
               meta: "doom compare · 3 arms",
             },
             {
               num: "03",
               title: "Roll Out",
               desc: "Promote the winning shutdown policy via Flagsmith with zero image rebuild and an instant kill switch.",
-              meta: "rehearsals_enabled gate",
+              meta: "Rehearsals kill switch",
             },
             {
               num: "04",
@@ -758,15 +760,16 @@ export default function WelcomePage({
             <h2 className="ot-w-h2">The Three Termination Strategies</h2>
           </div>
           <p className="ot-w-body" style={{ maxInlineSize: "380px", margin: 0 }}>
-            Evaluated across <code className="ot-code-inline">short_api</code> and{" "}
-            <code className="ot-code-inline">long_requests</code> workloads. Click any strategy to
-            test it interactively inside the engine.
+            Evaluated across <strong>Short API Calls</strong> and{" "}
+            <strong>Long-Running Requests</strong> workloads. Click any strategy to test it
+            interactively inside the engine.
           </p>
         </div>
 
         <div className="ot-strategy-matrix">
           {STRATEGIES.map((s) => {
             const live = resultsArmMap[s.mode];
+            const guide = MODE_GUIDE[s.mode];
             return (
               <article
                 key={s.mode}
@@ -776,10 +779,9 @@ export default function WelcomePage({
                   <div>
                     <span className="ot-label-upper">{s.tag}</span>
                     <h3
-                      className="mono"
                       style={{ margin: "4px 0 2px", fontSize: "16px", color: "var(--text-strong)" }}
                     >
-                      {s.mode}
+                      {guide.label}
                     </h3>
                     <span className="mono" style={{ fontSize: "11.5px", color: "var(--text-muted)" }}>
                       {s.subtitle}
@@ -849,7 +851,7 @@ export default function WelcomePage({
                   className={`ot-btn ${s.featured ? "ot-btn-primary" : ""}`}
                   onClick={() => onEnterEngine("switches", s.mode)}
                 >
-                  Test {s.mode} in Engine &rarr;
+                  Test {formatModeShortName(s.mode)} in Engine &rarr;
                 </button>
               </article>
             );
@@ -878,29 +880,29 @@ export default function WelcomePage({
             {[
               {
                 eyebrow: "01 MULTIVARIATE",
-                title: "shutdown_mode",
-                desc: "Splits rehearsal identities across prestop_sleep, sleep_then_drain, and drain_then_exit.",
+                title: "Shutdown Strategy Flag",
+                desc: "Splits rehearsal identities across Pre-Stop Sleep Only, Coordinated Sleep & Drain, and Immediate Graceful Drain.",
                 foot: "Equal thirds · local SDK eval",
                 color: "var(--emerald)",
               },
               {
                 eyebrow: "02 METRICS",
                 title: "Dual Conversion Scoring",
-                desc: "Publishes zero_dropped_requests and handoff_within_60_seconds via durable outbox.",
+                desc: "Publishes Zero Dropped Requests and 60-Second Handoff outcomes via a durable outbox.",
                 foot: "Reconciled client + pod logs",
                 color: "var(--sky)",
               },
               {
                 eyebrow: "03 WORKLOADS",
-                title: "short_api & long_requests",
-                desc: "Evaluates fast bursts and 20 s long jobs independently under frozen client settings.",
+                title: "Short API & Long Requests",
+                desc: "Evaluates fast API bursts and 20 s long-running jobs independently under frozen client settings.",
                 foot: "Isolated lab environments",
                 color: "var(--amber)",
               },
               {
                 eyebrow: "04 CIRCUIT BREAKER",
-                title: "rehearsals_enabled",
-                desc: "Global stop gate checked before every rollout; fails closed and refuses new starts.",
+                title: "Rehearsals Kill Switch",
+                desc: "Global stop gate checked before every rollout; fails closed and refuses new starts immediately.",
                 foot: "Instant kill switch",
                 color: "var(--rose)",
               },
