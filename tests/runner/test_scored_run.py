@@ -49,11 +49,12 @@ class ScoredRunTests(unittest.IsolatedAsyncioTestCase):
 
         async def publish(identity, event):
             self.assertEqual(identity.identifier, "sim-short_api-example-1")
-            self.assertEqual(event, "zero_dropped_requests")
             self.assertEqual(ledger.read_run("example-1")["state"], "completed")
-            self.assertEqual(lifecycle[-1], "cleaned")
-            lifecycle.append("published")
-            return ConversionReceipt("event-123", "pending", 2, "unavailable")
+            self.assertIn(lifecycle[-1], ("cleaned", "published:zero_dropped_requests"))
+            lifecycle.append(f"published:{event}")
+            if event == "zero_dropped_requests":
+                return ConversionReceipt("event-123", "pending", 2, "unavailable")
+            return ConversionReceipt("event-456", "delivered", 1, None)
 
         result = await run_scored(
             run_id="example-1", namespace="lane-1", plan=plan,
@@ -65,9 +66,14 @@ class ScoredRunTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertTrue(result.score.converted)
-        self.assertEqual(lifecycle[-1], "published")
-        self.assertEqual(ledger.read_run("example-1")["conversion_receipt"], {
+        self.assertTrue(result.handoff.converted)
+        self.assertEqual(lifecycle[-2:], ["published:zero_dropped_requests", "published:handoff_within_60_seconds"])
+        saved = ledger.read_run("example-1")
+        self.assertEqual(saved["conversion_receipt"], {
             "event_id": "event-123", "status": "pending", "attempts": 2, "last_error": "unavailable",
+        })
+        self.assertEqual(saved["handoff_receipt"], {
+            "event_id": "event-456", "status": "delivered", "attempts": 1, "last_error": None,
         })
 
     def test_new_batches_get_distinct_run_ids_even_for_identical_workloads(self):

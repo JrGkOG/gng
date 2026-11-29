@@ -93,6 +93,7 @@ class EvidenceLedgerTests(unittest.TestCase):
             connection.execute("ALTER TABLE requests DROP COLUMN sent_offset_ms")
             connection.execute("ALTER TABLE requests DROP COLUMN finished_offset_ms")
             connection.execute("ALTER TABLE runs DROP COLUMN conversion_receipt")
+            connection.execute("ALTER TABLE runs DROP COLUMN handoff_receipt")
             connection.execute("PRAGMA user_version = 1")
         snapshot = EvidenceLedger(self.path).read_run("run-1")
         self.assertEqual(snapshot["state"], "running")

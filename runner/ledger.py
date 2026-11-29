@@ -13,7 +13,11 @@ from runner.rollout import RolloutTiming
 from runner.workload import WorkloadPlan
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+RECEIPT_COLUMNS = {
+    "zero_dropped_requests": "conversion_receipt",
+    "handoff_within_60_seconds": "handoff_receipt",
+}
 
 CREATE_RUNS = """
 CREATE TABLE runs (
@@ -98,6 +102,8 @@ class EvidenceLedger:
                 connection.execute("ALTER TABLE requests ADD COLUMN finished_offset_ms INTEGER")
             if version < 4:
                 connection.execute("ALTER TABLE runs ADD COLUMN conversion_receipt TEXT")
+            if version < 5:
+                connection.execute("ALTER TABLE runs ADD COLUMN handoff_receipt TEXT")
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _connect(self) -> sqlite3.Connection:
@@ -217,11 +223,16 @@ class EvidenceLedger:
                 )
             connection.execute("UPDATE runs SET state = 'completed' WHERE run_id = ?", (run_id,))
 
-    def record_conversion(self, run_id: str, receipt: ConversionReceipt) -> None:
-        """Save the last observed publisher disposition for a completed run."""
+    def record_conversion(
+        self, run_id: str, receipt: ConversionReceipt, event: str = "zero_dropped_requests",
+    ) -> None:
+        """Save the last observed publisher disposition for one event of a completed run."""
+        column = RECEIPT_COLUMNS.get(event)
+        if column is None:
+            raise ValueError(f"no receipt column for event: {event}")
         with closing(self._connect()) as connection, connection:
             updated = connection.execute(
-                "UPDATE runs SET conversion_receipt = ? WHERE run_id = ? AND state = 'completed'",
+                f"UPDATE runs SET {column} = ? WHERE run_id = ? AND state = 'completed'",
                 (json.dumps(asdict(receipt), sort_keys=True), run_id),
             )
             if updated.rowcount != 1:
@@ -254,6 +265,9 @@ class EvidenceLedger:
                 "seed": int(run["seed"]),
                 "conversion_receipt": (
                     json.loads(run["conversion_receipt"]) if run["conversion_receipt"] else None
+                ),
+                "handoff_receipt": (
+                    json.loads(run["handoff_receipt"]) if run["handoff_receipt"] else None
                 ),
                 "requests": [dict(row) for row in requests],
                 "pod_events": [dict(row) for row in pod_events],
